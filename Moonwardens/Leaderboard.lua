@@ -219,11 +219,28 @@ end
 
 -- Kills on the HK counter from before login are not ours to count (we don't
 -- know where they happened).
+-- A drop is not trusted: the counter reads 0 during a loading screen, then
+-- comes back with the whole day's kills. (Up to 0.7.1 a drop counted from 0,
+-- so every loading screen counted the day's kills again: 1446 phantom kills
+-- in Kaelith's log by 11-28, on the board whenever the loading screen ended
+-- in Ashenvale, Hyjal or the Peak.) So below the last count nothing
+-- counts; back up to it, counting goes on from there. Only a drop that
+-- lasts RESET_AFTER is the daily reset, and sets a new baseline. (Honour
+-- kills in that minute after the reset are lost; PARTY_KILL still has the
+-- group's killing blows.)
+local RESET_AFTER = 60
+local lowSince
 function LB.Read()
     local kills = ns.try(GetPVPSessionStats)
-    if type(kills) ~= "number" then return end
+    if type(kills) ~= "number" or not ns.readable(kills) then return end
     if lastCounter == nil then lastCounter = kills; return end -- baseline at login
-    local d = kills >= lastCounter and kills - lastCounter or kills -- a drop = daily reset to 0
+    if kills < lastCounter then
+        lowSince = lowSince or ns.now()
+        if ns.now() - lowSince >= RESET_AFTER then lastCounter, lowSince = kills, nil end
+        return
+    end
+    lowSince = nil
+    local d = kills - lastCounter
     lastCounter = kills
     for _ = 1, d do kill("h") end
 end
