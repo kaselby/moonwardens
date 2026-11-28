@@ -1458,6 +1458,31 @@ do
     GameTooltip:SetOwner(nil)
 end
 
+-- Secret names and roster details (a battleground): a unit's key is nil,
+-- not an error; the roster keeps a member's last readable details.
+do
+    local SECRET = "Thalanor"
+    local keepIs = _G.issecretvalue
+    local keepGroup = W.group
+    W.group = { "Thalanor Oakheart" }
+    check(ns.unitKey("party1") == "thalanor oakheart", "unitKey: a readable name")
+    _G.issecretvalue = function(v) return v == SECRET end
+    check(ns.unitKey("party1") == nil, "unitKey: a secret name gives nil")
+    -- (Thalanor's zone secret on a rebuild: his last readable entry stays)
+    local before = ns.Roster.Get("thalanor oakheart")
+    local row = W.roster[2]
+    local keepZone = row[6]
+    row[6] = SECRET
+    _G.issecretvalue = function(v) return v == SECRET end
+    ns.Roster.Build()
+    local after = ns.Roster.Get("thalanor oakheart")
+    check(after ~= nil and after.zone == before.zone and after.zone ~= SECRET, "roster: a secret field keeps the last readable entry")
+    row[6] = keepZone
+    _G.issecretvalue = keepIs
+    W.group = keepGroup
+    ns.Roster.Build()
+end
+
 -- An offline guildie's badges: no whisper (the game would say "No player
 -- named ..."); what an online one sends is kept for when they're offline
 do

@@ -56,6 +56,16 @@ function ns.key(name)
     return a:lower()
 end
 
+-- The "first surname" key of the player behind a unit token, or nil. (In
+-- a battleground the game may give a name as a secret: nil then.)
+function ns.unitKey(unit)
+    if type(unit) ~= "string" then return nil end
+    local first, last = ns.try(UnitName, unit)
+    if type(first) ~= "string" or not readable(first) then return nil end
+    if type(last) == "string" and readable(last) and last ~= "" then first = first .. " " .. last end
+    return ns.key(first)
+end
+
 function ns.address(name)
     if type(name) ~= "string" or not readable(name) then return nil end
     local a, b = name:gsub("%-", " "):match("^%s*(%S+)%s*(%S*)")

@@ -32,8 +32,7 @@ local function guildieOf(contextData)
     if type(unit) == "string" then
         if ns.try(UnitIsPlayer, unit) ~= true then return nil end
         tries[#tries + 1] = ns.try(GetUnitName, unit, true)
-        local first, last = ns.try(UnitName, unit)
-        if type(first) == "string" and type(last) == "string" and last ~= "" then tries[#tries + 1] = first .. " " .. last end
+        tries[#tries + 1] = ns.unitKey(unit)
     end
     local name, server = contextData.name, contextData.server
     if type(name) == "string" and ns.readable(name) then
@@ -69,6 +68,8 @@ function ns.OpenMemberMenu(key)
     if not (UnitPopup_OpenMenu and C_Club and ns.Roster.ClubMember) then return end
     local info, club = ns.Roster.ClubMember(key)
     if not (info and info.name and club) then return end
+    -- (in a battleground the member's details are secret: no menu from us)
+    if not (ns.readable(info.name) and ns.readable(info.presence) and ns.readable(info.isSelf)) then return end
     local clubInfo = ns.try(C_Club.GetClubInfo, club)
     if type(clubInfo) ~= "table" then return end
     local P = Enum and Enum.ClubMemberPresence

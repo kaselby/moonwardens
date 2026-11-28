@@ -196,6 +196,7 @@ local function refreshBadges(row, info)
     -- Room after Note: its right end moved in (it runs to the row's edge),
     -- or the game's extra column moved along (Note is 93 wide then).
     local extra = row.GuildInfo and row.GuildInfo:IsShown()
+    if not ns.readable(extra) then hideBadges(row); return end
     if extra then
         row.GuildInfo:SetPoint("LEFT", row.Note, "RIGHT", GAP + w + GUILDINFO_GAP, 0)
         noteMoved[row] = "extra"
@@ -274,8 +275,21 @@ end
 local function placeRankIcon(row)
     local nf = row.NameFrame
     if not (nf and nf.RankIcon and nf.Name) then return end
-    local offset = nf.PresenceIcon and nf.PresenceIcon:IsShown() and nf.PresenceIcon:GetWidth() or 0
-    local w = nf.Name:IsTruncated() and nf.Name:GetWidth() or nf.Name:GetStringWidth()
+    -- (a row's text can stay secret after a battleground, its member's
+    -- details readable again: then its sizes are too, and the game's
+    -- placing stays)
+    local R = ns.readable
+    local shown = nf.PresenceIcon and nf.PresenceIcon:IsShown()
+    if not R(shown) then return end
+    local offset = 0
+    if shown then
+        offset = nf.PresenceIcon:GetWidth()
+        if not R(offset) then return end
+    end
+    local cut = nf.Name:IsTruncated()
+    if not R(cut) then return end
+    local w = cut and nf.Name:GetWidth() or nf.Name:GetStringWidth()
+    if not (R(w) and w and offset) then return end
     nf.RankIcon:ClearAllPoints()
     nf.RankIcon:SetPoint("LEFT", nf, "LEFT", w + offset, 0)
 end
@@ -504,14 +518,15 @@ local function layoutHeader(cd, columnInfo)
     local rp, rel, relP, rx, ry
     for i = 1, note:GetNumPoints() do
         local p, r, q, x, y = note:GetPoint(i)
-        if p == "BOTTOMRIGHT" then rp, rel, relP, rx, ry = p, r, q, x, y end
+        if p == "BOTTOMRIGHT" and ns.readable(x) and ns.readable(y) then rp, rel, relP, rx, ry = p, r, q, x, y end
     end
     badgeHeader:ClearAllPoints()
     if rp then
         note:SetPoint("BOTTOMRIGHT", rel, relP, (rx or 0) - (w + GAP), ry or 0)
         badgeHeader:SetPoint("BOTTOMRIGHT", rel, relP, rx or 0, ry or 0)
     else
-        note:SetWidth(math.max(40, note:GetWidth() - (w + GAP)))
+        local nw = note:GetWidth()
+        if ns.readable(nw) and nw then note:SetWidth(math.max(40, nw - (w + GAP))) end
     end
     badgeHeader:SetPoint("BOTTOMLEFT", note, "BOTTOMRIGHT", -2, 0)
     if not rp then badgeHeader:SetWidth(w + GAP + 2) end
