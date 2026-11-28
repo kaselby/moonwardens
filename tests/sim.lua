@@ -1441,6 +1441,23 @@ do
         and out:find("Caelith", 1, true) < out:find("Thalanor", 1, true), "/mw version: guildies heard, newest first")
 end
 
+-- In a battleground the roster's member details are secret: our member
+-- tooltip leaves them alone (never sets, compares or reads one), and reads
+-- them again as ever once they aren't.
+do
+    local SECRET = {}
+    local keepIs = _G.issecretvalue
+    _G.issecretvalue = function(v) return v == SECRET end
+    local row = W.new("Button", "RosterRowTest")
+    GameTooltip:SetOwner(nil)
+    local ok = pcall(ns.MemberTooltip, row, { name = SECRET, presence = SECRET, classID = SECRET, memberNote = SECRET, guildRank = SECRET })
+    check(ok and GameTooltip._owner ~= row and #GameTooltip.lines == 0, "roster tooltip: secret member details left alone")
+    _G.issecretvalue = keepIs
+    ns.MemberTooltip(row, { name = "Thalanor-Oakheart", guildRank = "Sentinel", memberNote = "" })
+    check(GameTooltip._owner == row and GameTooltip.lines[1] == "Thalanor-Oakheart", "roster tooltip: readable details as ever")
+    GameTooltip:SetOwner(nil)
+end
+
 -- An offline guildie's badges: no whisper (the game would say "No player
 -- named ..."); what an online one sends is kept for when they're offline
 do
