@@ -136,6 +136,7 @@ local newest                   -- newest release vouched for, or nil
 local told = false
 local answerAt = -1000         -- when I last answered (or saw an answer to) an old version
 local answering = false
+local heard = {}               -- key -> the version they last said (this session)
 
 local function announce()
     Comm.Send({ "V", Comm.PROTO, ns.VERSION }, "GUILD", nil, "version")
@@ -160,6 +161,7 @@ end
 local function onV(f, sender, key)
     local v = f[3]
     if type(v) ~= "string" or #v > 20 then return end
+    heard[key] = v
     consider(v, key)
     if not Version.Newer(v, ns.VERSION) and not Version.Newer(ns.VERSION, v) then
         answerAt = ns.now()    -- someone with my version spoke: no need for me to
@@ -184,6 +186,36 @@ function Version.Newest() return newest end
 function Version.TooltipLine()
     if newest then return ("Update available: %s (you have %s)"):format(newest, ns.VERSION) end
 end
+
+-- The .toc's version, as the game read it at launch (nil if it can't say).
+local function tocVersion()
+    local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
+    if type(get) ~= "function" then return nil end
+    local v = ns.try(get, "Moonwardens", "Version")
+    return type(v) == "string" and v or nil
+end
+
+-- /mw version: the version running now (the code's own), the .toc's if it
+-- differs (the game reads it only at launch), the newest out, and the
+-- guildies heard from this session.
+ns.slash.version = { help = "your addon version, and guildies'", fn = function()
+    local toc = tocVersion()
+    local line = "you: v" .. ns.VERSION
+    if toc and toc ~= ns.VERSION then line = line .. (" (the .toc says %s: restart the game to match)"):format(toc) end
+    if newest then line = line .. (" - |cff1eff00%s is out|r"):format(newest) end
+    ns.print(line)
+    local list = {}
+    for key, v in pairs(heard) do list[#list + 1] = { key = key, v = v } end
+    table.sort(list, function(a, b)
+        if a.v ~= b.v then return Version.Newer(a.v, b.v) end
+        return a.key < b.key
+    end)
+    if #list == 0 then ns.print("no guildie's version heard yet this session.") return end
+    for _, e in ipairs(list) do
+        local name = e.key:gsub("(%a)([%w']*)", function(f, r) return f:upper() .. r end)
+        ns.print(("  %s: v%s"):format(name, e.v))
+    end
+end }
 
 ns.onLogin(function()
     Comm.handlers.V = onV

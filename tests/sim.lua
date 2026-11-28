@@ -1427,6 +1427,20 @@ do
     check(said, "the Overview's checkbox reads View Only Collected Badges")
 end
 
+-- /mw version: mine (the code's own), then guildies heard, newest first.
+do
+    W.fire("CHAT_MSG_ADDON", "MWG1", "V|1|0.6.0", "GUILD", "Thalanor-Oakheart")
+    W.fire("CHAT_MSG_ADDON", "MWG1", "V|1|" .. ns.VERSION, "GUILD", "Caelith-Shade")
+    local printed = #W.prints
+    SlashCmdList.MOONWARDENS("version")
+    local out = table.concat(W.prints, "\n", printed + 1)
+    local a, b = out:find(ns.VERSION, 1, true), out:find("0.6.0", 1, true)
+    check(out:find("you: v" .. ns.VERSION, 1, true) and not out:find("commands:", 1, true),
+        "/mw version: mine, from the code (not the command list)")
+    check(a and b and out:find("Caelith", 1, true) and out:find("Thalanor", 1, true)
+        and out:find("Caelith", 1, true) < out:find("Thalanor", 1, true), "/mw version: guildies heard, newest first")
+end
+
 -- An offline guildie's badges: no whisper (the game would say "No player
 -- named ..."); what an online one sends is kept for when they're offline
 do
