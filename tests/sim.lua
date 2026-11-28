@@ -544,15 +544,23 @@ W.subzone = "Stonetalon Peak"; W.hk = 34; W.advance(6)
 check(LB.Mine() == 2, "kill at Stonetalon Peak counted")
 W.subzone = ""; W.map = 1440; W.hk = 35; W.advance(6)
 check(LB.Mine() == 3, "back in Ashenvale")
-W.map = 1440; W.hk = 0; W.advance(6); W.hk = 2; W.fire("PLAYER_PVP_KILLS_CHANGED")
+-- A loading screen: the counter reads 0 for a while (several reads), then
+-- the day's kills again. Nothing new; a kill after it still counts.
+W.map = 1440; W.hk = 0; W.advance(16); W.hk = 35; W.advance(6)
+check(LB.Mine() == 3, "loading-screen dip to 0 doesn't count the day's kills again")
+W.hk = 36; W.advance(6)
+check(LB.Mine() == 4, "after a dip, the next kill counts")
+-- The daily reset: the counter stays low; after a minute that's the new baseline.
+W.hk = 0; W.advance(66)
+local nH = countSent("H")   -- (the debounce check below counts from here)
+W.hk = 1; W.fire("PLAYER_PVP_KILLS_CHANGED")
 check(LB.Mine() == 5, "counter reset (new day) handled")
 W.instance = true; W.hk = 3; W.advance(6); W.instance = false
 check(LB.Mine() == 5, "kill in an instance (Warsong) not counted")
 W.map = 2482
 check(LB.Counts(), "Mount Hyjal counts (map 2482)")
 W.map = 1440
-local nH = countSent("H")
-W.advance(31)
+W.advance(1)
 check(countSent("H") == nH + 1 and lastSent("H").m == "H|1|" .. wk .. "|5", "one debounced H: " .. tostring(lastSent("H") and lastSent("H").m))
 W.hk = 4; W.fire("PLAYER_PVP_KILLS_CHANGED"); W.advance(5)
 W.hk = 5; W.fire("PLAYER_PVP_KILLS_CHANGED"); W.advance(5)
