@@ -314,9 +314,7 @@ local function inMyGroup(key)
     if not (key and IsInGroup()) then return false end
     for _, u in ipairs(groupUnits()) do
         if ns.try(UnitExists, u) == true then
-            local first, realm = ns.try(UnitName, u)
-            local name = (type(realm) == "string" and realm ~= "") and (first .. " " .. realm) or first
-            if type(name) == "string" and ns.key(name) == key then return true end
+            if ns.unitKey(u) == key then return true end
         end
     end
     return false

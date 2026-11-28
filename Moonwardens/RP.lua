@@ -285,12 +285,7 @@ end, "rp chat")
 ---------------------------------------------------------------------------
 local seenFrames = setmetatable({}, { __mode = "k" })   -- frame -> "party" | "compact"
 
-local function unitKey(unit)
-    if type(unit) ~= "string" then return nil end
-    local first, last = ns.try(UnitName, unit)
-    if type(first) ~= "string" then return nil end
-    return ns.key((type(last) == "string" and last ~= "") and (first .. " " .. last) or first)
-end
+local unitKey = ns.unitKey
 
 -- The RP name for the guildie behind `unit`, or nil to leave the game's.
 local function frameName(unit)
@@ -337,7 +332,8 @@ local function refreshFrames()
                 fs:SetText(rp)
             else
                 local real = ns.try(GetUnitName, unit, kind == "party")
-                if type(real) == "string" then fs:SetText(real) end
+                -- (a secret name: the game's frame is left as it has it)
+                if type(real) == "string" and ns.readable(real) then fs:SetText(real) end
             end
         end
     end

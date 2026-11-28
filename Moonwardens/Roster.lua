@@ -14,11 +14,11 @@ Roster.RACE_SHORT = { ["High Order Skyborne"] = "Skyborne" }
 Roster.OFFICER_RANKS = { ["Glaivemistress"] = true, ["High Council"] = true, ["Warden-General"] = true }
 
 local function raceOf(guid)
-    if not guid then return nil end
+    if not guid or not ns.readable(guid) then return nil end
     local c = raceCache[guid]
     if c then return c[1], c[2] end
     local _, _, race, raceFile = ns.try(GetPlayerInfoByGUID, guid)
-    if type(race) == "string" and race ~= "" then
+    if type(race) == "string" and ns.readable(race) and ns.readable(raceFile) and race ~= "" then
         raceCache[guid] = { race, raceFile }
         return race, raceFile
     end
@@ -32,6 +32,13 @@ function Roster.Build()
         local name, rank, rankIndex, level, class, zone, _, _, online, _, classFile, _, _, _, _, _, guid =
             ns.try(GetGuildRosterInfo, i)
         local key = ns.key(name)
+        local R = ns.readable
+        if key and not (R(rank) and R(rankIndex) and R(level) and R(class) and R(zone) and R(online)
+                and R(classFile) and R(guid)) then
+            -- (some of it secret: as last read, if we have them)
+            if members[key] then fresh[key] = members[key]; c = c + 1 end
+            key = nil
+        end
         if key then
             local race, raceFile = raceOf(guid)
             fresh[key] = {
@@ -61,12 +68,12 @@ function Roster.ClubMember(key)
     if not club then return nil end
     local id = memberIds[key]
     local info = id and ns.try(C_Club.GetMemberInfo, club, id)
-    if type(info) == "table" and type(info.name) == "string" and ns.key(info.name) == key then return info, club end
+    if type(info) == "table" and ns.key(info.name) == key then return info, club end
     info = nil
     memberIds = {}
     for _, mid in ipairs(ns.try(C_Club.GetClubMembers, club) or {}) do
         local i = ns.try(C_Club.GetMemberInfo, club, mid)
-        local k = type(i) == "table" and type(i.name) == "string" and ns.key(i.name)
+        local k = type(i) == "table" and ns.key(i.name)
         if k then
             memberIds[k] = mid
             if k == key then info = i end

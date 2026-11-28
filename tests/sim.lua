@@ -1435,6 +1435,62 @@ do
     check(said, "the Overview's checkbox reads View Only Collected Badges")
 end
 
+-- /mw version: mine (the code's own), then guildies heard, newest first.
+do
+    W.fire("CHAT_MSG_ADDON", "MWG1", "V|1|0.6.0", "GUILD", "Thalanor-Oakheart")
+    W.fire("CHAT_MSG_ADDON", "MWG1", "V|1|" .. ns.VERSION, "GUILD", "Caelith-Shade")
+    local printed = #W.prints
+    SlashCmdList.MOONWARDENS("version")
+    local out = table.concat(W.prints, "\n", printed + 1)
+    local a, b = out:find(ns.VERSION, 1, true), out:find("0.6.0", 1, true)
+    check(out:find("you: v" .. ns.VERSION, 1, true) and not out:find("commands:", 1, true),
+        "/mw version: mine, from the code (not the command list)")
+    check(a and b and out:find("Caelith", 1, true) and out:find("Thalanor", 1, true)
+        and out:find("Caelith", 1, true) < out:find("Thalanor", 1, true), "/mw version: guildies heard, newest first")
+end
+
+-- In a battleground the roster's member details are secret: our member
+-- tooltip leaves them alone (never sets, compares or reads one), and reads
+-- them again as ever once they aren't.
+do
+    local SECRET = {}
+    local keepIs = _G.issecretvalue
+    _G.issecretvalue = function(v) return v == SECRET end
+    local row = W.new("Button", "RosterRowTest")
+    GameTooltip:SetOwner(nil)
+    local ok = pcall(ns.MemberTooltip, row, { name = SECRET, presence = SECRET, classID = SECRET, memberNote = SECRET, guildRank = SECRET })
+    check(ok and GameTooltip._owner ~= row and #GameTooltip.lines == 0, "roster tooltip: secret member details left alone")
+    _G.issecretvalue = keepIs
+    ns.MemberTooltip(row, { name = "Thalanor-Oakheart", guildRank = "Sentinel", memberNote = "" })
+    check(GameTooltip._owner == row and GameTooltip.lines[1] == "Thalanor-Oakheart", "roster tooltip: readable details as ever")
+    GameTooltip:SetOwner(nil)
+end
+
+-- Secret names and roster details (a battleground): a unit's key is nil,
+-- not an error; the roster keeps a member's last readable details.
+do
+    local SECRET = "Thalanor"
+    local keepIs = _G.issecretvalue
+    local keepGroup = W.group
+    W.group = { "Thalanor Oakheart" }
+    check(ns.unitKey("party1") == "thalanor oakheart", "unitKey: a readable name")
+    _G.issecretvalue = function(v) return v == SECRET end
+    check(ns.unitKey("party1") == nil, "unitKey: a secret name gives nil")
+    -- (Thalanor's zone secret on a rebuild: his last readable entry stays)
+    local before = ns.Roster.Get("thalanor oakheart")
+    local row = W.roster[2]
+    local keepZone = row[6]
+    row[6] = SECRET
+    _G.issecretvalue = function(v) return v == SECRET end
+    ns.Roster.Build()
+    local after = ns.Roster.Get("thalanor oakheart")
+    check(after ~= nil and after.zone == before.zone and after.zone ~= SECRET, "roster: a secret field keeps the last readable entry")
+    row[6] = keepZone
+    _G.issecretvalue = keepIs
+    W.group = keepGroup
+    ns.Roster.Build()
+end
+
 -- An offline guildie's badges: no whisper (the game would say "No player
 -- named ..."); what an online one sends is kept for when they're offline
 do

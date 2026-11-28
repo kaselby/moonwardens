@@ -65,10 +65,8 @@ local function groupKeys()
     local raid = ns.try(IsInRaid) == true
     local n = ns.try(GetNumGroupMembers) or 0
     for i = 1, raid and n or 4 do
-        local first, last = ns.try(UnitName, (raid and "raid" or "party") .. i)
-        if type(first) == "string" then
-            keys[ns.key(type(last) == "string" and last ~= "" and (first .. " " .. last) or first)] = true
-        end
+        local k = ns.unitKey((raid and "raid" or "party") .. i)
+        if k then keys[k] = true end
     end
     return keys
 end

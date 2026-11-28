@@ -40,7 +40,8 @@ function GT.GuildPicked()
     local ok, id = pcall(cf.GetSelectedClubId, cf)
     if not ok or not id then return false end
     local ok2, info = pcall(C_Club.GetClubInfo, id)
-    return ok2 and info and info.clubType == Enum.ClubType.Guild or false, info
+    if not (ok2 and type(info) == "table" and ns.readable(info.clubType)) then return false end
+    return info.clubType == Enum.ClubType.Guild or false, info
 end
 
 -- The window's title on the guild: the tab's name - one of ours (its
@@ -58,7 +59,8 @@ local function titleFor(guild, info)
             if COMMUNITIES_FRAME_DISPLAY_MODES[name] == mode then return title end
         end
     end
-    return (info and info.name ~= "" and info.name) or "Moonwardens"
+    local name = info and info.name
+    return (type(name) == "string" and ns.readable(name) and name ~= "" and name) or "Moonwardens"
 end
 
 -- The game's buttons along the window's bottom right, which it shows by its

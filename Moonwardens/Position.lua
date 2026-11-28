@@ -357,6 +357,7 @@ function Position.AddTooltip(tt, g)
     tt:AddLine((desc:gsub("%s+", " ")), 1, 1, 1)
     if m.rank then
         local guild = ns.try(GetGuildInfo, "player")
+        if not ns.readable(guild) then guild = nil end
         tt:AddLine(type(guild) == "string" and ("<%s> %s"):format(guild, m.rank) or m.rank, 0.25, 1, 0.25)
     end
     if Position.HasFlag(g, Position.FLAG_DEAD) then tt:AddLine("Dead", 0.62, 0.62, 0.62)

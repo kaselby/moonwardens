@@ -75,6 +75,10 @@ end
 -- { name, classFile, className, raceName, level, zone, rank, note, afk,
 --   busy, online, isSelf, footer = { { text, r, g, b }... } }
 local function fromMember(m)
+    if not (ns.readable(m.name) and ns.readable(m.presence) and ns.readable(m.classID) and ns.readable(m.race)
+        and ns.readable(m.level) and ns.readable(m.zone) and ns.readable(m.guildRank) and ns.readable(m.memberNote)) then
+        return nil
+    end
     local w = { name = m.name, level = m.level, zone = m.zone, rank = m.guildRank, note = m.memberNote, isSelf = m.isSelf }
     if m.classID and C_CreatureInfo then
         local ok, ci = pcall(C_CreatureInfo.GetClassInfo, m.classID)
@@ -212,6 +216,7 @@ local function write(id, m)
         local customRank = custom.rank and string.trim(custom.rank) or nil
         if customRank == "" then customRank = nil end
         local originalName = ns.try(GetGuildInfo, "player")
+        if not ns.readable(originalName) then originalName = nil end
         local originalRank = m.rank
         local showOriginal = originalName and originalName ~= "" and (guildOption == GUILD_ORIGINAL or guildOption == GUILD_ALL
             or (guildOption == GUILD_CUSTOM and (not customName or customName == "")))

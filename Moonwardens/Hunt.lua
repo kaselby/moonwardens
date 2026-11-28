@@ -24,7 +24,7 @@ local patrols = {}   -- bounty index -> { at, down = { name = true }, fails = {}
 -- Which bounty a creature is (its index), and its own name. A bounty with
 -- `names` is a patrol: any of them.
 local function bountyIndex(name)
-    if type(name) ~= "string" then return nil end
+    if type(name) ~= "string" or not ns.readable(name) then return nil end
     local low = name:lower()
     for i, t in ipairs(ns.Badges.BOUNTY.targets) do
         for _, n in ipairs(t.names or { t.name }) do
@@ -56,7 +56,7 @@ local function look(unit, members, now)
     if ns.try(UnitIsPlayer, unit) == true then
         if members[guid] then return end
         local name, level = ns.try(UnitName, unit), ns.try(UnitLevel, unit)
-        if type(name) == "string" and type(level) == "number" then
+        if type(name) == "string" and type(level) == "number" and ns.readable(name) and ns.readable(level) then
             seen[name] = { level = level, at = now }
         end
     else
@@ -109,13 +109,12 @@ local function cvar(name)
     return v == "1"
 end
 
-local function short(name) return (name or "?"):match("^(%S+)") or name end
-
-local function unitKey(u)
-    local first, last = ns.try(UnitName, u)
-    if type(first) ~= "string" then return nil end
-    return ns.key((type(last) == "string" and last ~= "") and (first .. " " .. last) or first)
+local function short(name)
+    if type(name) ~= "string" or not ns.readable(name) then return "?" end
+    return name:match("^(%S+)") or name
 end
+
+local unitKey = ns.unitKey
 
 -- Which client logs a kill: the killer's, if they run the addon; else the
 -- first by name of the party's guildies who do.
@@ -149,6 +148,7 @@ local function onKill(attacker, victim)
     local fails, roster = {}, {}
     for _, u in pairs(members) do
         local level = ns.try(UnitLevel, u)
+        if not ns.readable(level) then level = nil end
         local name = ns.try(UnitName, u)
         roster[#roster + 1] = ("%s %s"):format(short(name), tostring(level or "?"))
         if type(level) == "number" and level > cap then fails[#fails + 1] = ("%s is %d"):format(short(name), level) end

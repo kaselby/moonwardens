@@ -85,8 +85,7 @@ local function noteGuid(guid, unit)
         if guid == myGuid then return end
         mine.pc[hash(guid)] = now
         if unit then
-            local first, last = ns.try(UnitName, unit)
-            local key = type(first) == "string" and ns.key(last and last ~= "" and (first .. " " .. last) or first)
+            local key = ns.unitKey(unit)
             if key and ns.Roster.Get(key) then seenGuildie[key] = now end
         end
     elseif (kind == "Creature" or kind == "Vehicle") and npc and spawn then
@@ -168,8 +167,7 @@ local function groupUnit(key)
         for i = 1, n do
             local u = (raid and "raid" or "party") .. i
             if ns.try(UnitExists, u) == true then
-                local first, last = ns.try(UnitName, u)
-                local k = type(first) == "string" and ns.key(last and last ~= "" and (first .. " " .. last) or first)
+                local k = ns.unitKey(u)
                 if k then groupUnits[k] = u end
             end
         end

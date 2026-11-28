@@ -225,10 +225,7 @@ end
 -- position entry, as our dots carry; else nil. (The game draws group members
 -- itself; on both maps their tooltip becomes ours - see GroupTooltip.)
 function ns.GroupGuildie(unit)
-    if type(unit) ~= "string" then return nil end
-    local first, last = ns.try(UnitName, unit)
-    if type(first) ~= "string" then return nil end
-    local key = ns.key((type(last) == "string" and last ~= "") and (first .. " " .. last) or first)
+    local key = ns.unitKey(unit)
     if not (key and ns.Roster.Get(key)) then return nil end
     return ns.Position.All()[key]
 end
