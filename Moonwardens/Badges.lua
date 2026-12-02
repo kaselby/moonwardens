@@ -199,8 +199,8 @@ for i, t in ipairs({ { "copper", 1, 50 }, { "silver", 5, 100 }, { "gold", 10, 20
         id = i == 1 and "tv" or ("tv" .. i), cat = "kalimdor", kind = "selflifetime", series = "victory",
         tier = t[1], goal = t[2], points = t[3], unit = "total victories",
         name = "Tor ilisar'thera'nal!", icon = { "achievement_leader_thrall", "Ability_Warrior_Rampage" },
-        desc = t[2] == 1 and "Be in the party or raid that takes all of Ashenvale on Overlord."
-            or ("Be in the party or raid that takes all of Ashenvale on Overlord %d times."):format(t[2]),
+        desc = ("Be in the party or raid that gets total Overlord victory in Ashenvale %d %s."):format(t[2],
+            t[2] == 1 and "time" or "times"),
     }
 end
 -- Bane of the Horde: Thrall, Cairne Bloodhoof or Sylvanas Windrunner slain

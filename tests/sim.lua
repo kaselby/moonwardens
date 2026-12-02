@@ -989,7 +989,7 @@ do
     local inZone, onSite
     local node = { id = "ash_forest_song", name = "Forest Song", status = "captured", owner = "Horde", capturedTime = 1 }
     local outpost = { siteKey = "anadora", id = "anadora" }
-    local fort = { siteKey = "mulgore", id = "mulgore" }
+    local fort = { siteKey = "mulgore", id = "mulgore", isFortress = true }
     _G.OverlordDB = { outposts = {
         anadora = { status = "held", ownerFaction = "Horde", claimedAt = 0 },
         mulgore = { status = "held", ownerFaction = "Horde", claimedAt = 0 },
@@ -999,7 +999,7 @@ do
         Fronts = { activeFrontId = "ashenvale", ResolveFrontByMapID = function() return {} end },
         Zones = { GetCurrentPlayerZone = function() return inZone end },
         ZoneDatabase = { node },
-        OutpostSites = { anadora = outpost },
+        OutpostSites = { anadora = outpost, mulgore = fort },   -- (Overlord lists its forts as outposts too)
         GuildKeepSites = { mulgore = fort },
         Outpost = {
             IsPlayerOnOutpostMap = function() return onSite ~= nil, onSite end,
@@ -1025,6 +1025,17 @@ do
         st.status, st.ownerFaction, st.claimedAt = "held", "Alliance", ct
     end, "Fort taken, with you in it:")
     onSite = nil
+    local asOutpost = false
+    for _, c in ipairs(ns.db.objectiveCaptures) do
+        if c.series == "outposts" and c.zone == "mulgore" then asOutpost = true end
+    end
+    check(not asOutpost, "a fort taken is a fort, not an outpost")
+    -- One kept as an outpost before (Sun Rock Retreat, 0.7.2): a fort again.
+    ns.db.objectiveCaptures = { { series = "outposts", zone = "stonetalon", name = "Sun Rock Retreat",
+        at = B.FRESH_START + 5000, week = LB.WeekOf(B.FRESH_START + 5000) } }
+    local _, nf = C.Weeks("forts")
+    local _, no = C.Weeks("outposts")
+    check(nf == 1 and no == 0, "a fort kept as an outpost before counts as a fort")
 
     _G.Overlord, _G.OverlordDB = nil, keepDB
     ns.db.objectiveCaptures, ns.db.badgeClaimed = keepCaps, keepClaimed
