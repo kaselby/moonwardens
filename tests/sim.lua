@@ -1526,6 +1526,36 @@ do
     check(c and c.weeks and c.weeks[2900] == 7 and ns.Badges.SavedAt(tha), "their answer kept between sessions")
 end
 
+-- Chosen of Elune: a day after a reset, my place on last week's board is
+-- claimed, once. Not for the fresh start's own week or before it (officers
+-- granted those by hand); from the week after it, every week.
+do
+    local B, L, LB = ns.Badges, ns.Ledger, ns.Leaderboard
+    local realGST, keepPC, keepBoard = GetServerTime, ns.db.placementClaimed, ns.db.board
+    local me, tha = ns.meKey, ns.key("Thalanor-Oakheart")
+    local fw = B.FreshWeek()
+    local function lbClaims(badge)
+        local n = 0
+        for _, m in ipairs(W.sent) do
+            if m.m:find("^BL|1|[^|]+|claim|%d+|" .. me .. "|" .. me .. "|" .. badge .. "|") then n = n + 1 end
+        end
+        return n
+    end
+    local function at(week, secs) GetServerTime = function() return LB.WeekStart(week) + secs end end
+    ns.db.placementClaimed, ns.db.board = {}, {}
+    ns.db.board[fw] = { [me] = { n = ns.me, c = 50 }, [tha] = { n = "Thalanor Oakheart", c = 20 } }
+    ns.db.board[fw + 1] = { [me] = { n = ns.me, c = 50 }, [tha] = { n = "Thalanor Oakheart", c = 80 } }
+    local before1, before2 = lbClaims("lb1"), lbClaims("lb2")
+    at(fw + 1, 2 * 86400); L.CheckClaims()
+    check(lbClaims("lb1") == before1, "Chosen of Elune: the fresh start's own week isn't claimed")
+    at(fw + 2, 3600); L.CheckClaims()
+    check(lbClaims("lb2") == before2, "Chosen of Elune: not claimed in the first day after the reset")
+    at(fw + 2, 86400 + 60); L.CheckClaims(); L.CheckClaims(); W.advance(3)
+    check(lbClaims("lb2") == before2 + 1 and lbClaims("lb1") == before1,
+        "Chosen of Elune: the week after the fresh start claimed, 2nd place, once")
+    GetServerTime, ns.db.placementClaimed, ns.db.board = realGST, keepPC, keepBoard
+end
+
 local errs = {}
 for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))
