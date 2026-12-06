@@ -131,13 +131,13 @@ local LIFETIME_ICON = { "inv_ability_eluneschosendruid_boundlessmoonlight", "Spe
 Badges.LIST = {
     { id = "lt1", cat = "kalimdor", kind = "lifetime", tier = "copper", goal = 1000, points = 50,
       name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
-      desc = "Kill or assist in killing 1,000 Horde in Ashenvale, Mount Hyjal, Stonetalon, Teldrassil or Darnassus." },
+      desc = "Kill or assist in killing 1,000 Horde in Northern Kalimdor." },
     { id = "lt2", cat = "kalimdor", kind = "lifetime", tier = "silver", goal = 5000, points = 100,
       name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
-      desc = "Kill or assist in killing 5,000 Horde in Ashenvale, Mount Hyjal, Stonetalon, Teldrassil or Darnassus." },
+      desc = "Kill or assist in killing 5,000 Horde in Northern Kalimdor." },
     { id = "lt3", cat = "kalimdor", kind = "lifetime", tier = "gold", goal = 10000, points = 250,
       name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
-      desc = "Kill or assist in killing 10,000 Horde in Ashenvale, Mount Hyjal, Stonetalon, Teldrassil or Darnassus." },
+      desc = "Kill or assist in killing 10,000 Horde in Northern Kalimdor." },
 }
 -- Patrols: no client can count these. Guildies report a patrol (the card's
 -- Report a Patrol), officers approve it in the Officers tab (or award it
@@ -414,7 +414,7 @@ end
 -- Moonstone for the kills (past Gold: 50,000 in all).
 Badges.LIST[#Badges.LIST + 1] = { id = "lt4", cat = "kalimdor", kind = "lifetime", tier = "moonstone", goal = 50000, points = 500,
     name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
-    desc = "Kill or assist in killing 50,000 Horde in Ashenvale, Mount Hyjal, Stonetalon, Teldrassil or Darnassus." }
+    desc = "Kill or assist in killing 50,000 Horde in Northern Kalimdor." }
 
 ---------------------------------------------------------------------------
 -- TIER TRACKS: one card for all the tiers of a badge
