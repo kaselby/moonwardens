@@ -81,8 +81,11 @@ Badges.OFF = { patrols = true }
 -- bounties point at it). The last is this month's, the one Hunt.lua
 -- watches for. A kill counts when nobody in the party is above the
 -- bounty's level. Names as the game shows them.
+-- `ended = true`: the month's over before the next list ships. Its card
+-- goes grey for anyone who earned none of its bounties, and folds its
+-- rows away once (BadgesUI.lua); hunts and grants carry on as before.
 Badges.BOUNTIES = {
-    { month = "2026-11", label = "November 2026", targets = {
+    { month = "2026-11", label = "November 2026", ended = true, targets = {
         -- (icons: the first this client has; npc = its NPC ID, for reference)
         { level = 13, name = "Blackmoss the Fetid", npc = 3535,     -- a rare timberling, Wellspring River
           icon = { "INV_Misc_Organ_02", "Spell_Nature_StrangleVines" } },          -- (his Moss-Twined Heart)
@@ -376,7 +379,7 @@ for mi = #Badges.BOUNTIES, 1, -1 do
         if t.icon then icon[#icon + 1] = BOUNTY_ICON[1] end   -- (never a question mark)
         children[#children + 1] = {
             id = pid .. ":" .. i, kind = "granted", points = 50, grantedBy = SUELEVIN,
-            month = m.month, index = i, level = t.level, target = t,
+            month = m.month, index = i, level = t.level, target = t, ended = m.ended or nil,
             name = "Hunt Target: " .. t.name, label = ("|cffffd100Lv %d|r  %s"):format(t.level, t.name), icon = icon,
             desc = ("Complete the level %d Huntress Training bounty: %s."):format(t.level, t.more or t.name),
         }
@@ -387,8 +390,8 @@ for mi = #Badges.BOUNTIES, 1, -1 do
         desc = ("Complete any Huntress Training bounty from %s.\nNo one in your party may be above the bounty's level."):format(m.label),
         -- (noInfo: no "Bounties: x / y" bar - we don't need that additional
         -- detail on these; the rows and their checks show it)
-        active = mi == #Badges.BOUNTIES,
-        extra = { month = m.month, noInfo = true },
+        active = mi == #Badges.BOUNTIES and not m.ended,
+        extra = { month = m.month, noInfo = true, ended = m.ended or nil },
         children = children,
     })
 end
@@ -976,14 +979,16 @@ function Badges.Arrange(key, result, sort)
 end
 
 -- Every badge they haven't earned, that can still be: closest to done
--- first (then the list's order). Nothing switched off, no past month's
--- bounties, and of a tier track only its lowest tier not earned. { b, e,
--- frac } each; frac is how far along (0 to 1).
+-- first (then the list's order). Nothing switched off, no past or ended
+-- month's bounties, and of a tier track only its lowest tier not earned.
+-- { b, e, frac } each; frac is how far along (0 to 1).
 function Badges.Unearned(result)
     local list = {}
+    local ended = {}
+    for _, m in ipairs(Badges.BOUNTIES) do if m.ended then ended[m.month] = true end end
     for i, b in ipairs(Badges.LIST) do
         local e = result.badges[b.id]
-        local past = b.month and Badges.BOUNTY and b.month ~= Badges.BOUNTY.month
+        local past = b.month and Badges.BOUNTY and (b.month ~= Badges.BOUNTY.month or ended[b.month])
         if e and e.times == 0 and not past and not Badges.CategorySoon(b.cat) and Badges.IsPage(b.cat) then
             local g = e.goal or b.goal or 1
             local v = math.max(0, math.min(e.value or 0, g))

@@ -1466,6 +1466,33 @@ do
     check(said, "the Overview's checkbox reads View Only Collected Badges")
 end
 
+-- November's Huntress Training has ended: its card isn't active (grey for
+-- anyone who earned none of it), and its rows are folded away.
+do
+    local nov = ns.Badges.Get("bh:2026-11")
+    check(nov and nov.kind == "parent" and nov.active == false, "November's Huntress Training: ended, not active")
+    local ui = ns.db.badgeUI
+    check(ui and ui.folded and ui.folded["bh:2026-11"] and not ui.open["bh:2026-11"], "November's Huntress Training: folded")
+    -- Not collected: not among the Overview's badges still to get.
+    local none = { badges = {} }
+    for _, b in ipairs(ns.Badges.LIST) do none.badges[b.id] = { times = 0, value = 0, goal = b.goal } end
+    local listed, others = false, 0
+    for _, it in ipairs(ns.Badges.Unearned(none)) do
+        if it.b.month == "2026-11" then listed = true else others = others + 1 end
+    end
+    check(not listed and others > 0, "November's Huntress Training: not on the Overview unless collected")
+    check(nov.ended == true, "November's Huntress Training: marked ended, for its No Longer Available")
+    -- Each of its Hunt Targets says No Longer Available in its tooltip.
+    local owner, all = W.new("Frame", nil), true
+    for _, cid in ipairs(nov.children) do
+        local c = ns.Badges.Get(cid)
+        ns.BadgesUI.Kit.badgeTooltip(owner, c, { times = 0, value = 0, goal = 1 })
+        if not table.concat(GameTooltip.lines, " | "):find("No Longer Available", 1, true) then all = false end
+    end
+    GameTooltip:Hide()
+    check(#nov.children == 5 and all, "November's Hunt Targets: No Longer Available in their tooltips")
+end
+
 -- /mw version: mine (the code's own), then guildies heard, newest first.
 do
     W.fire("CHAT_MSG_ADDON", "MWG1", "V|1|0.6.0", "GUILD", "Thalanor-Oakheart")
