@@ -1,5 +1,6 @@
--- Leaderboard: Horde players killed in Ashenvale, Mount Hyjal and at
--- Stonetalon Peak, per week, shared through the guild.
+-- Leaderboard: Horde players killed in Ashenvale, Mount Hyjal, at
+-- Stonetalon Peak, and in Teldrassil (Rut'theran Village too) and
+-- Darnassus, per week, shared through the guild.
 -- Any kill counts, honorable or not (Krylea, 11-09): grey-level Horde too.
 -- Weeks run on the game's Tuesday reset, the same weeks and messages as 0.5,
 -- so every version shares one board. Sunday weeks (Krylea, 11-15) are on hold
@@ -16,6 +17,8 @@ ns.Leaderboard = LB
 local ASHENVALE = 1440
 local STONETALON = 1442
 local HYJAL = 2482               -- (this realm's Mount Hyjal map)
+local TELDRASSIL = 1438          -- (Rut'theran Village is in it)
+local DARNASSUS = 1457
 local PEAK = "Stonetalon Peak"   -- the subzone; the rest of Stonetalon doesn't count
 local WEEK = 604800
 -- A known reset: Tuesday 2024-01-02 15:00 UTC (US weekly reset).
@@ -97,8 +100,8 @@ end
 ---------------------------------------------------------------------------
 -- Counting my kills
 ---------------------------------------------------------------------------
--- Ashenvale, Mount Hyjal, or the Stonetalon Peak subzone of Stonetalon
--- Mountains.
+-- Ashenvale, Mount Hyjal, the Stonetalon Peak subzone of Stonetalon
+-- Mountains, Teldrassil (with Rut'theran Village) or Darnassus.
 local function counts()
     local inside, kind = ns.try(IsInInstance)
     if inside == true and kind ~= "none" then return false end
@@ -106,6 +109,8 @@ local function counts()
     local zone = ns.try(GetZoneText)
     if map == ASHENVALE or zone == "Ashenvale" then return true end
     if map == HYJAL or zone == "Mount Hyjal" then return true end
+    if map == TELDRASSIL or zone == "Teldrassil" or zone == "Rut'theran Village" then return true end
+    if map == DARNASSUS or zone == "Darnassus" then return true end
     if map == STONETALON or zone == "Stonetalon Mountains" then
         return ns.try(GetSubZoneText) == PEAK or ns.try(GetMinimapZoneText) == PEAK
     end
@@ -211,7 +216,7 @@ end
 
 function LB.PartyKill(attacker, victim)
     if type(victim) ~= "string" or not ns.readable(victim) then return end
-    -- Only players. In open-world Ashenvale, Hyjal and Stonetalon every player who
+    -- Only players. In open-world Ashenvale, Hyjal, Stonetalon, Teldrassil and Darnassus every player who
     -- can die to us is Horde (no duels to the death, no free-for-all areas).
     if victim:sub(1, 7) ~= "Player-" then return end
     kill("p", victim, attacker)
@@ -521,7 +526,7 @@ local function refresh(f)
     f.total:ClearAllPoints()
     f.total:SetPoint("LEFT", f.reset, "LEFT", math.floor(f.killsMid - tw / 2 + 0.5), 0)
     if f.week == 0 then
-        f.sub:SetText("Ashenvale, Mount Hyjal and Stonetalon Peak")
+        f.sub:SetText("Ashenvale, Mount Hyjal, Stonetalon Peak, Teldrassil and Darnassus")
         f.reset:SetText(("Resets Tuesday  -  %s left"):format(duration(left)))
     else
         f.sub:SetText("Final standings")
@@ -557,7 +562,7 @@ local function refresh(f)
     else
         f.empty:Hide()
     end
-    local foot = "Counts Horde killed by you or your group in Ashenvale, Mount Hyjal or Stonetalon Peak."
+    local foot = "Counts Horde killed by you or your group in Ashenvale, Mount Hyjal, Stonetalon Peak, Teldrassil or Darnassus."
     if f.week == 0 then
         local last = LB.Rows(cur - 1)[1]
         if last then
@@ -594,7 +599,7 @@ ns.onLogin(function()
     end, "hk login")
 end, "leaderboard")
 
-ns.slash.hk = { help = "my Horde kills this week (Ashenvale, Mount Hyjal and Stonetalon Peak)", fn = function()
+ns.slash.hk = { help = "my Horde kills this week (Ashenvale, Mount Hyjal, Stonetalon Peak, Teldrassil and Darnassus)", fn = function()
     ns.print(("%d Horde kills this week (%d last week)."):format(LB.Mine(), LB.Mine(LB.Week() - 1)))
 end }
 

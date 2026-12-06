@@ -559,6 +559,14 @@ W.instance = true; W.hk = 3; W.advance(6); W.instance = false
 check(LB.Mine() == 5, "kill in an instance (Warsong) not counted")
 W.map = 2482
 check(LB.Counts(), "Mount Hyjal counts (map 2482)")
+W.map = 1438
+check(LB.Counts(), "Teldrassil counts (map 1438)")
+W.subzone = "Rut'theran Village"
+check(LB.Counts(), "Rut'theran Village counts (in Teldrassil)")
+W.subzone = ""; W.map = 1457
+check(LB.Counts(), "Darnassus counts (map 1457)")
+W.map = 1439
+check(not LB.Counts(), "Darkshore still doesn't count")
 W.map = 1440
 W.advance(1)
 check(countSent("H") == nH + 1 and lastSent("H").m == "H|1|" .. wk .. "|5", "one debounced H: " .. tostring(lastSent("H") and lastSent("H").m))
