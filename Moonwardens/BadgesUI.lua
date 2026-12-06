@@ -311,7 +311,14 @@ local function loadSaved()
         for _, c in ipairs(Badges.CATEGORIES) do if c.children then collapsed[c.id] = true end end
     end
     saved = { cat = sv.cat or "overview", collapsed = collapsed, scroll = sv.scroll or {}, open = sv.open or {}, shut = sv.shut or {},
-        onlyAcquired = sv.onlyAcquired == true }      -- (the Overview's "View Only Collected Badges": off at first)
+        onlyAcquired = sv.onlyAcquired == true,       -- (the Overview's "View Only Collected Badges": off at first)
+        folded = sv.folded or {} }
+    -- A bounty month that's ended folds its rows away, once: opened again
+    -- after that, it stays open.
+    for _, m in ipairs(Badges.BOUNTIES or {}) do
+        local id = "bh:" .. m.month
+        if m.ended and not saved.folded[id] then saved.open[id] = nil; saved.folded[id] = true end
+    end
     ns.db.badgeUI = saved
     state.cat = saved.cat
     state.collapsed = saved.collapsed
@@ -543,6 +550,9 @@ local function badgeTooltip(owner, b, e)
     GameTooltip:AddLine(b.desc, 1, 1, 1, true)
     -- How it stands.
     local lines = {}
+    -- (a bounty month that's ended, Badges.BOUNTIES' `ended`: its badge and
+    -- each of its Hunt Targets say so, in yellow, as its card does)
+    if b.ended then lines[#lines + 1] = { "No Longer Available", 1, 0.82, 0, big = true } end
     if e.times > 0 then
         local again = b.kind == "weekly" or b.kind == "manualweekly" or b.kind == "selfweekly" or b.kind == "selfcount"
             or b.kind == "placement" or b.stack
@@ -934,6 +944,14 @@ local function newCard(parent)
     c.plus:SetPoint("TOPLEFT", 76, -(CARD_H - 32))
     c.plusText = text(c, "GameFontNormal")          -- (gold: Expand / Collapse)
     c.plusText:SetPoint("LEFT", c.plus, "RIGHT", 4, 0)
+    -- (a month that's ended, Badges.BOUNTIES' `ended`: across from Expand,
+    -- in yellow)
+    c.gone = text(c, "GameFontNormal")
+    c.gone:SetPoint("RIGHT", c, "TOPRIGHT", -70, -(CARD_H - 22))
+    c.gone:SetJustifyH("RIGHT")
+    c.gone:SetTextColor(1, 0.82, 0)
+    c.gone:SetText("No Longer Available")
+    c.gone:Hide()
     c.listHead = text(c, "GameFontNormal")
     c.listHead:SetPoint("TOPLEFT", 24, -(CARD_H - 4))
     c.rows = {}
@@ -1151,6 +1169,7 @@ local function fillCard(c, b, e, key, result, opts)
     c.plus:SetShown(#kids > 0)
     c.plusText:SetShown(#kids > 0)
     c.plusText:SetText(open and "Collapse" or "Expand")
+    c.gone:SetShown(b.kind == "parent" and b.ended == true)
     if #kids > 0 and not atlas(c.plus, open and "128-redbutton-minus" or "128-redbutton-plus") then
         c.plus:SetTexture(open and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up")
     end

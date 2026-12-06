@@ -536,8 +536,8 @@ check(LB.Mine() == 0, "kills from before login not counted")
 W.hk = 31
 W.fire("PLAYER_PVP_KILLS_CHANGED"); W.fire("PLAYER_PVP_KILLS_CHANGED")
 check(LB.Mine() == 1, "one kill, event fired twice: counted once")
-W.map = 1439; W.hk = 32; W.advance(6)
-check(LB.Mine() == 1, "kill in Darkshore not counted")
+W.map = 1413; W.hk = 32; W.advance(6)
+check(LB.Mine() == 1, "kill in the Barrens not counted")
 W.map, W.subzone = 1442, "Sun Rock Retreat"; W.hk = 33; W.advance(6)
 check(LB.Mine() == 1, "kill elsewhere in Stonetalon not counted")
 W.subzone = "Stonetalon Peak"; W.hk = 34; W.advance(6)
@@ -559,6 +559,18 @@ W.instance = true; W.hk = 3; W.advance(6); W.instance = false
 check(LB.Mine() == 5, "kill in an instance (Warsong) not counted")
 W.map = 2482
 check(LB.Counts(), "Mount Hyjal counts (map 2482)")
+W.map = 1438
+check(LB.Counts(), "Teldrassil counts (map 1438)")
+W.subzone = "Rut'theran Village"
+check(LB.Counts(), "Rut'theran Village counts (in Teldrassil)")
+W.subzone = ""; W.map = 1457
+check(LB.Counts(), "Darnassus counts (map 1457)")
+for _, m in ipairs({ 1439, 1448, 1452, 1447 }) do
+    W.map = m
+    check(LB.Counts(), ("%s counts (map %d)"):format(W.maps[m].name, m))
+end
+W.map = 1413
+check(not LB.Counts(), "the Barrens doesn't count")
 W.map = 1440
 W.advance(1)
 check(countSent("H") == nH + 1 and lastSent("H").m == "H|1|" .. wk .. "|5", "one debounced H: " .. tostring(lastSent("H") and lastSent("H").m))
@@ -614,7 +626,7 @@ W.hk = W.hk + 1; W.fire("PLAYER_PVP_KILLS_CHANGED"); W.advance(1); pk("Player-9-
 check(LB.Mine() == base + 3, "HK first, then party kill: counted once")
 W.advance(11)
 pk("Creature-0-7075-1-2-3346-A1")
-W.map = 1439; pk("Player-9-00AD"); W.map = 1440
+W.map = 1413; pk("Player-9-00AD"); W.map = 1440
 check(LB.Mine() == base + 3, "NPCs and other zones not counted")
 W.hk = W.hk + 1; W.fire("PLAYER_PVP_KILLS_CHANGED")
 check(LB.Mine() == base + 4, "HK alone still counts (party kill secret or missed)")
@@ -632,15 +644,23 @@ check(pg.rows[1].name:GetText() == "Thalanor Oakheart" and pg.rows[1].n:GetText(
 local mine
 for _, r in ipairs(pg.rows) do if r:IsShown() and r.name:GetText():find("(you)", 1, true) then mine = r end end
 check(mine and mine.hl:IsShown(), "my row highlighted")
-check(pg.total:GetText() == "Guild Total |cffffd100" .. (50 + 12 + 5 + 5) .. "|r" and pg.sub:GetText():find("Mount Hyjal", 1, true)
+check(pg.total:GetText() == "Guild Total |cffffd100" .. (50 + 12 + 5 + 5) .. "|r" and pg.sub:GetText():find("^Horde kills in Northern Kalimdor")
     and pg.reset:GetText():find("^Resets Tuesday  %-  .+ left$"), "heading: " .. pg.sub:GetText() .. " / " .. pg.reset:GetText() .. " / " .. pg.total:GetText())
+GameTooltip.lines = {}
+pg.where:GetScript("OnEnter")(pg.where)
+do
+    local all = table.concat(GameTooltip.lines, " | ")
+    check(all:find("Darkshore", 1, true) and all:find("Azshara", 1, true) and all:find("Stonetalon Peak", 1, true),
+        "heading tooltip lists the zones that count")
+end
 check(pg.foot:GetText():find("Thalanor Oakheart|r (241)", 1, true), "last week's winner in the footer: " .. pg.foot:GetText())
 pg.tabs[2]._scripts.OnClick(pg.tabs[2])
 check(pg.sub:GetText():find("Final standings", 1, true) and pg.reset:GetText() == "" and pg.total:GetText():find("^Guild Total ")
     and pg.rows[1].n:GetText() == 241 and not pg.rows[2]:IsShown(), "last week view")
 pg.tabs[1]._scripts.OnClick(pg.tabs[1])
 SlashCmdList.MOONWARDENS("hk")
-check(W.prints[#W.prints]:find("5 Horde kills", 1, true), "/mw hk")
+check(W.prints[#W.prints - 1]:find("5 Horde kills", 1, true) and W.prints[#W.prints]:find("Counts in Ashenvale", 1, true),
+    "/mw hk: my kills, and where they count")
 ns.ToggleWindow()
 
 ---------------------------------------------------------------------------
@@ -663,11 +683,11 @@ do
     local log = LBo.Log()
     local n0 = #log
     W.advance(11)
-    W.map, W.subzone = 1439, ""
+    W.map, W.subzone = 1413, ""
     W.hk = (W.hk or 0) + 1; W.fire("PLAYER_PVP_KILLS_CHANGED")
     local e = log[#log]
-    check(#log == n0 + 1 and e.m == 1439 and e.z == "Darkshore" and e.s == "h" and not e.k and e.t == GetServerTime(),
-        "kill in Darkshore logged (not counted), with its time")
+    check(#log == n0 + 1 and e.m == 1413 and e.z == "The Barrens" and e.s == "h" and not e.k and e.t == GetServerTime(),
+        "kill in the Barrens logged (not counted), with its time")
     W.map = 1440
     local mineNow = LBo.Mine()
     W.advance(11)
@@ -989,7 +1009,7 @@ do
     local inZone, onSite
     local node = { id = "ash_forest_song", name = "Forest Song", status = "captured", owner = "Horde", capturedTime = 1 }
     local outpost = { siteKey = "anadora", id = "anadora" }
-    local fort = { siteKey = "mulgore", id = "mulgore" }
+    local fort = { siteKey = "mulgore", id = "mulgore", isFortress = true }
     _G.OverlordDB = { outposts = {
         anadora = { status = "held", ownerFaction = "Horde", claimedAt = 0 },
         mulgore = { status = "held", ownerFaction = "Horde", claimedAt = 0 },
@@ -999,7 +1019,7 @@ do
         Fronts = { activeFrontId = "ashenvale", ResolveFrontByMapID = function() return {} end },
         Zones = { GetCurrentPlayerZone = function() return inZone end },
         ZoneDatabase = { node },
-        OutpostSites = { anadora = outpost },
+        OutpostSites = { anadora = outpost, mulgore = fort },   -- (Overlord lists its forts as outposts too)
         GuildKeepSites = { mulgore = fort },
         Outpost = {
             IsPlayerOnOutpostMap = function() return onSite ~= nil, onSite end,
@@ -1025,6 +1045,17 @@ do
         st.status, st.ownerFaction, st.claimedAt = "held", "Alliance", ct
     end, "Fort taken, with you in it:")
     onSite = nil
+    local asOutpost = false
+    for _, c in ipairs(ns.db.objectiveCaptures) do
+        if c.series == "outposts" and c.zone == "mulgore" then asOutpost = true end
+    end
+    check(not asOutpost, "a fort taken is a fort, not an outpost")
+    -- One kept as an outpost before (Sun Rock Retreat, 0.7.2): a fort again.
+    ns.db.objectiveCaptures = { { series = "outposts", zone = "stonetalon", name = "Sun Rock Retreat",
+        at = B.FRESH_START + 5000, week = LB.WeekOf(B.FRESH_START + 5000) } }
+    local _, nf = C.Weeks("forts")
+    local _, no = C.Weeks("outposts")
+    check(nf == 1 and no == 0, "a fort kept as an outpost before counts as a fort")
 
     _G.Overlord, _G.OverlordDB = nil, keepDB
     ns.db.objectiveCaptures, ns.db.badgeClaimed = keepCaps, keepClaimed
@@ -1435,6 +1466,33 @@ do
     check(said, "the Overview's checkbox reads View Only Collected Badges")
 end
 
+-- November's Huntress Training has ended: its card isn't active (grey for
+-- anyone who earned none of it), and its rows are folded away.
+do
+    local nov = ns.Badges.Get("bh:2026-11")
+    check(nov and nov.kind == "parent" and nov.active == false, "November's Huntress Training: ended, not active")
+    local ui = ns.db.badgeUI
+    check(ui and ui.folded and ui.folded["bh:2026-11"] and not ui.open["bh:2026-11"], "November's Huntress Training: folded")
+    -- Not collected: not among the Overview's badges still to get.
+    local none = { badges = {} }
+    for _, b in ipairs(ns.Badges.LIST) do none.badges[b.id] = { times = 0, value = 0, goal = b.goal } end
+    local listed, others = false, 0
+    for _, it in ipairs(ns.Badges.Unearned(none)) do
+        if it.b.month == "2026-11" then listed = true else others = others + 1 end
+    end
+    check(not listed and others > 0, "November's Huntress Training: not on the Overview unless collected")
+    check(nov.ended == true, "November's Huntress Training: marked ended, for its No Longer Available")
+    -- Each of its Hunt Targets says No Longer Available in its tooltip.
+    local owner, all = W.new("Frame", nil), true
+    for _, cid in ipairs(nov.children) do
+        local c = ns.Badges.Get(cid)
+        ns.BadgesUI.Kit.badgeTooltip(owner, c, { times = 0, value = 0, goal = 1 })
+        if not table.concat(GameTooltip.lines, " | "):find("No Longer Available", 1, true) then all = false end
+    end
+    GameTooltip:Hide()
+    check(#nov.children == 5 and all, "November's Hunt Targets: No Longer Available in their tooltips")
+end
+
 -- /mw version: mine (the code's own), then guildies heard, newest first.
 do
     W.fire("CHAT_MSG_ADDON", "MWG1", "V|1|0.6.0", "GUILD", "Thalanor-Oakheart")
@@ -1505,6 +1563,36 @@ do
     W.fire("CHAT_MSG_ADDON", "MWG1", "BS|1|1|1|2900:7", "WHISPER", "Thalanor-Oakheart")
     local c = ns.db.badgeCache and ns.db.badgeCache[tha]
     check(c and c.weeks and c.weeks[2900] == 7 and ns.Badges.SavedAt(tha), "their answer kept between sessions")
+end
+
+-- Chosen of Elune: a day after a reset, my place on last week's board is
+-- claimed, once. Not for the fresh start's own week or before it (officers
+-- granted those by hand); from the week after it, every week.
+do
+    local B, L, LB = ns.Badges, ns.Ledger, ns.Leaderboard
+    local realGST, keepPC, keepBoard = GetServerTime, ns.db.placementClaimed, ns.db.board
+    local me, tha = ns.meKey, ns.key("Thalanor-Oakheart")
+    local fw = B.FreshWeek()
+    local function lbClaims(badge)
+        local n = 0
+        for _, m in ipairs(W.sent) do
+            if m.m:find("^BL|1|[^|]+|claim|%d+|" .. me .. "|" .. me .. "|" .. badge .. "|") then n = n + 1 end
+        end
+        return n
+    end
+    local function at(week, secs) GetServerTime = function() return LB.WeekStart(week) + secs end end
+    ns.db.placementClaimed, ns.db.board = {}, {}
+    ns.db.board[fw] = { [me] = { n = ns.me, c = 50 }, [tha] = { n = "Thalanor Oakheart", c = 20 } }
+    ns.db.board[fw + 1] = { [me] = { n = ns.me, c = 50 }, [tha] = { n = "Thalanor Oakheart", c = 80 } }
+    local before1, before2 = lbClaims("lb1"), lbClaims("lb2")
+    at(fw + 1, 2 * 86400); L.CheckClaims()
+    check(lbClaims("lb1") == before1, "Chosen of Elune: the fresh start's own week isn't claimed")
+    at(fw + 2, 3600); L.CheckClaims()
+    check(lbClaims("lb2") == before2, "Chosen of Elune: not claimed in the first day after the reset")
+    at(fw + 2, 86400 + 60); L.CheckClaims(); L.CheckClaims(); W.advance(3)
+    check(lbClaims("lb2") == before2 + 1 and lbClaims("lb1") == before1,
+        "Chosen of Elune: the week after the fresh start claimed, 2nd place, once")
+    GetServerTime, ns.db.placementClaimed, ns.db.board = realGST, keepPC, keepBoard
 end
 
 local errs = {}

@@ -1,5 +1,7 @@
--- Leaderboard: Horde players killed in Ashenvale, Mount Hyjal and at
--- Stonetalon Peak, per week, shared through the guild.
+-- Leaderboard: Horde players killed in Northern Kalimdor - Ashenvale,
+-- Mount Hyjal, Stonetalon Peak, Teldrassil (Rut'theran Village too),
+-- Darnassus, Darkshore, Felwood, Winterspring and Azshara - per week,
+-- shared through the guild.
 -- Any kill counts, honorable or not (Krylea, 11-09): grey-level Horde too.
 -- Weeks run on the game's Tuesday reset, the same weeks and messages as 0.5,
 -- so every version shares one board. Sunday weeks (Krylea, 11-15) are on hold
@@ -16,6 +18,12 @@ ns.Leaderboard = LB
 local ASHENVALE = 1440
 local STONETALON = 1442
 local HYJAL = 2482               -- (this realm's Mount Hyjal map)
+local TELDRASSIL = 1438          -- (Rut'theran Village is in it)
+local DARNASSUS = 1457
+local DARKSHORE = 1439
+local FELWOOD = 1448
+local WINTERSPRING = 1452
+local AZSHARA = 1447
 local PEAK = "Stonetalon Peak"   -- the subzone; the rest of Stonetalon doesn't count
 local WEEK = 604800
 -- A known reset: Tuesday 2024-01-02 15:00 UTC (US weekly reset).
@@ -97,8 +105,9 @@ end
 ---------------------------------------------------------------------------
 -- Counting my kills
 ---------------------------------------------------------------------------
--- Ashenvale, Mount Hyjal, or the Stonetalon Peak subzone of Stonetalon
--- Mountains.
+-- Northern Kalimdor: Ashenvale, Mount Hyjal, the Stonetalon Peak subzone
+-- of Stonetalon Mountains, Teldrassil (with Rut'theran Village),
+-- Darnassus, Darkshore, Felwood, Winterspring or Azshara.
 local function counts()
     local inside, kind = ns.try(IsInInstance)
     if inside == true and kind ~= "none" then return false end
@@ -106,12 +115,22 @@ local function counts()
     local zone = ns.try(GetZoneText)
     if map == ASHENVALE or zone == "Ashenvale" then return true end
     if map == HYJAL or zone == "Mount Hyjal" then return true end
+    if map == TELDRASSIL or zone == "Teldrassil" or zone == "Rut'theran Village" then return true end
+    if map == DARNASSUS or zone == "Darnassus" then return true end
+    if map == DARKSHORE or zone == "Darkshore" then return true end
+    if map == FELWOOD or zone == "Felwood" then return true end
+    if map == WINTERSPRING or zone == "Winterspring" then return true end
+    if map == AZSHARA or zone == "Azshara" then return true end
     if map == STONETALON or zone == "Stonetalon Mountains" then
         return ns.try(GetSubZoneText) == PEAK or ns.try(GetMinimapZoneText) == PEAK
     end
     return false
 end
 LB.Counts = counts
+
+-- Where kills count, as players read it (the heading's tooltip, /mw hk).
+LB.ZONES = { "Ashenvale", "Darkshore", "Teldrassil (Rut'theran Village too)", "Darnassus", "Felwood",
+    "Winterspring", "Azshara", "Mount Hyjal", "Stonetalon Peak (not the rest of Stonetalon)" }
 
 local function scheduleH()
     if sendPending then return end
@@ -211,7 +230,7 @@ end
 
 function LB.PartyKill(attacker, victim)
     if type(victim) ~= "string" or not ns.readable(victim) then return end
-    -- Only players. In open-world Ashenvale, Hyjal and Stonetalon every player who
+    -- Only players. In open-world Northern Kalimdor every player who
     -- can die to us is Horde (no duels to the death, no free-for-all areas).
     if victim:sub(1, 7) ~= "Player-" then return end
     kill("p", victim, attacker)
@@ -223,7 +242,7 @@ end
 -- comes back with the whole day's kills. (Up to 0.7.1 a drop counted from 0,
 -- so every loading screen counted the day's kills again: 1446 phantom kills
 -- in Kaelith's log by 11-28, on the board whenever the loading screen ended
--- in Ashenvale, Hyjal or the Peak.) So below the last count nothing
+-- in a zone that counts.) So below the last count nothing
 -- counts; back up to it, counting goes on from there. Only a drop that
 -- lasts RESET_AFTER is the daily reset, and sets a new baseline. (Honour
 -- kills in that minute after the reset are lost; PARTY_KILL still has the
@@ -394,6 +413,20 @@ local function build(f)
     -- Total: over the Kills column, below.)
     f.sub = UI.Text(f, "small", UI.GREY, "LEFT"); f.sub:SetPoint("TOPLEFT", 0, -4)
     f.reset = UI.Text(f, "small", UI.GREY, "LEFT"); f.reset:SetPoint("TOPLEFT", f.sub, "BOTTOMLEFT", 0, -3)
+    -- (hovering the heading: the zones that count)
+    local where = CreateFrame("Frame", nil, f)
+    where:SetAllPoints(f.sub)
+    where:EnableMouse(true)
+    where:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        GameTooltip:AddLine("Northern Kalimdor", 1, 0.82, 0)
+        GameTooltip:AddLine("Horde killed by you or your group here count:", 0.8, 0.8, 0.8)
+        for _, z in ipairs(LB.ZONES) do GameTooltip:AddLine("  " .. z, 1, 1, 1) end
+        GameTooltip:AddLine("Not in instances or battlegrounds.", 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end)
+    where:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f.where = where
     f.reset:SetHeight(14)                 -- (a line's height even when empty: the Guild Total sits on it)
 
     f.tabs = {}
@@ -521,7 +554,7 @@ local function refresh(f)
     f.total:ClearAllPoints()
     f.total:SetPoint("LEFT", f.reset, "LEFT", math.floor(f.killsMid - tw / 2 + 0.5), 0)
     if f.week == 0 then
-        f.sub:SetText("Ashenvale, Mount Hyjal and Stonetalon Peak")
+        f.sub:SetText("Horde kills in Northern Kalimdor  |cff808080(hover for the zones)|r")
         f.reset:SetText(("Resets Tuesday  -  %s left"):format(duration(left)))
     else
         f.sub:SetText("Final standings")
@@ -557,7 +590,7 @@ local function refresh(f)
     else
         f.empty:Hide()
     end
-    local foot = "Counts Horde killed by you or your group in Ashenvale, Mount Hyjal or Stonetalon Peak."
+    local foot = "Counts Horde killed by you or your group in Northern Kalimdor."
     if f.week == 0 then
         local last = LB.Rows(cur - 1)[1]
         if last then
@@ -572,7 +605,7 @@ local function refresh(f)
 end
 
 ns.UI.AddPage(5, "Leaderboard", build, refresh,
-    { order = 1, icon = { "Spell_Nature_MoonGlow", "Spell_Nature_StarFall" }, tooltip = "Leaderboard", title = "Ashenvale Leaderboard",
+    { order = 1, icon = { "Spell_Nature_MoonGlow", "Spell_Nature_StarFall" }, tooltip = "Leaderboard", title = "Northern Kalimdor Leaderboard",
       bgAtlas = "Legacy-Rewards-Tracker-background",   -- (the minimap button's)
       button = "invite" })                              -- (the game's Invite Member, bottom right)
 
@@ -594,8 +627,9 @@ ns.onLogin(function()
     end, "hk login")
 end, "leaderboard")
 
-ns.slash.hk = { help = "my Horde kills this week (Ashenvale, Mount Hyjal and Stonetalon Peak)", fn = function()
+ns.slash.hk = { help = "my Horde kills this week (Northern Kalimdor)", fn = function()
     ns.print(("%d Horde kills this week (%d last week)."):format(LB.Mine(), LB.Mine(LB.Week() - 1)))
+    ns.print("Counts in " .. table.concat(LB.ZONES, ", ") .. ".")
 end }
 
 -- /mw kills: the last few entries of my kill log, to check it's recording.

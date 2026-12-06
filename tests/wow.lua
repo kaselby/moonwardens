@@ -201,6 +201,12 @@ W.maps = {
     [1414] = { name = "Kalimdor", ox = -20000, oy = -10000, w = 40000, h = 30000 },
     [1439] = { name = "Darkshore", ox = 0, oy = -6000, w = 6000, h = 6000 },
     [1442] = { name = "Stonetalon Mountains", ox = -6000, oy = 0, w = 6000, h = 6000 },
+    [1438] = { name = "Teldrassil", ox = 0, oy = -14000, w = 5000, h = 5000 },
+    [1457] = { name = "Darnassus", ox = 0, oy = -16000, w = 1500, h = 1000 },
+    [1448] = { name = "Felwood", ox = 6000, oy = -6000, w = 5000, h = 5000 },
+    [1452] = { name = "Winterspring", ox = 12000, oy = -6000, w = 6000, h = 6000 },
+    [1447] = { name = "Azshara", ox = 12000, oy = 0, w = 6000, h = 5000 },
+    [1413] = { name = "The Barrens", ox = 0, oy = 6000, w = 8000, h = 10000 },
 }
 function CreateVector2D(x, y)
     return { x = x, y = y, GetXY = function(v) return v.x, v.y end }

@@ -108,6 +108,13 @@ local function store()
         ns.db.capturesFresh = fresh
     end
     -- (once: the ones counted twice before SAME_CAPTURE, gone)
+    -- (forts kept as outposts before 0.7.3 - Overlord lists its forts with
+    -- its outposts too: forts again)
+    local O = _G.Overlord
+    local keeps = type(O) == "table" and type(O.GuildKeepSites) == "table" and O.GuildKeepSites or {}
+    for _, c in ipairs(ns.db.objectiveCaptures) do
+        if c.series == "outposts" and (keeps[c.zone] or Captures.REGION.forts[c.zone]) then c.series = "forts" end
+    end
     if not deduped then
         deduped = true
         local kept, last = {}, {}
@@ -258,21 +265,25 @@ local function tick()
     end
     local states = type(OverlordDB) == "table" and OverlordDB.outposts or nil
     if type(states) == "table" then
-        for _, pair in ipairs({ { O.OutpostSites, "outposts", "Outpost taken, with you in it:" },
-                                { O.GuildKeepSites, "forts", "Fort taken, with you in it:" } }) do
-            for key, site in pairs(type(pair[1]) == "table" and pair[1] or {}) do
+        -- (Overlord lists its forts with its outposts too: a fort is a fort,
+        -- whichever list it's in)
+        local keeps = type(O.GuildKeepSites) == "table" and O.GuildKeepSites or {}
+        for _, list in ipairs({ O.OutpostSites, keeps }) do
+            for key, site in pairs(type(list) == "table" and list or {}) do
                 local st = states[key]
-                if type(st) == "table" then
+                if type(st) == "table" and type(site) == "table" then
+                    local series = (keeps[key] or site.isFortress == true) and "forts" or "outposts"
                     local ct = tonumber(st.claimedAt)
                     if ct and ct <= 0 then ct = nil end
                     local ours = st.status == "held" and faction and st.ownerFaction == faction
                     if newCapture("site:" .. key, ct, ours) then
-                        local counts = not Captures.REGION[pair[2]] or Captures.REGION[pair[2]][key]
-                        credit(pair[2], key, siteName(O, site), ct, pair[3], not counts)
-                        if pair[2] == "outposts" and ASHENVALE_OUTPOSTS[key] then
+                        local counts = Captures.REGION[series][key]
+                        credit(series, key, siteName(O, site), ct, series == "forts" and "Fort taken, with you in it:"
+                            or "Outpost taken, with you in it:", not counts)
+                        if series == "outposts" and ASHENVALE_OUTPOSTS[key] then
                             credit("ashenvale_outposts", key, siteName(O, site), ct, nil, true)
                         end
-                        if pair[2] == "outposts" and SITE_SERIES[key] then
+                        if series == "outposts" and SITE_SERIES[key] then
                             credit(SITE_SERIES[key], key, siteName(O, site), ct, nil, true)
                         end
                     end

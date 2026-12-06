@@ -81,8 +81,11 @@ Badges.OFF = { patrols = true }
 -- bounties point at it). The last is this month's, the one Hunt.lua
 -- watches for. A kill counts when nobody in the party is above the
 -- bounty's level. Names as the game shows them.
+-- `ended = true`: the month's over before the next list ships. Its card
+-- goes grey for anyone who earned none of its bounties, and folds its
+-- rows away once (BadgesUI.lua); hunts and grants carry on as before.
 Badges.BOUNTIES = {
-    { month = "2026-11", label = "November 2026", targets = {
+    { month = "2026-11", label = "November 2026", ended = true, targets = {
         -- (icons: the first this client has; npc = its NPC ID, for reference)
         { level = 13, name = "Blackmoss the Fetid", npc = 3535,     -- a rare timberling, Wellspring River
           icon = { "INV_Misc_Organ_02", "Spell_Nature_StrangleVines" } },          -- (his Moss-Twined Heart)
@@ -131,13 +134,13 @@ local LIFETIME_ICON = { "inv_ability_eluneschosendruid_boundlessmoonlight", "Spe
 Badges.LIST = {
     { id = "lt1", cat = "kalimdor", kind = "lifetime", tier = "copper", goal = 1000, points = 50,
       name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
-      desc = "Kill or assist in killing 1,000 Horde in Ashenvale, Mount Hyjal or Stonetalon." },
+      desc = "Kill or assist in killing 1,000 Horde in Northern Kalimdor." },
     { id = "lt2", cat = "kalimdor", kind = "lifetime", tier = "silver", goal = 5000, points = 100,
       name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
-      desc = "Kill or assist in killing 5,000 Horde in Ashenvale, Mount Hyjal or Stonetalon." },
+      desc = "Kill or assist in killing 5,000 Horde in Northern Kalimdor." },
     { id = "lt3", cat = "kalimdor", kind = "lifetime", tier = "gold", goal = 10000, points = 250,
       name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
-      desc = "Kill or assist in killing 10,000 Horde in Ashenvale, Mount Hyjal or Stonetalon." },
+      desc = "Kill or assist in killing 10,000 Horde in Northern Kalimdor." },
 }
 -- Patrols: no client can count these. Guildies report a patrol (the card's
 -- Report a Patrol), officers approve it in the Officers tab (or award it
@@ -199,8 +202,8 @@ for i, t in ipairs({ { "copper", 1, 50 }, { "silver", 5, 100 }, { "gold", 10, 20
         id = i == 1 and "tv" or ("tv" .. i), cat = "kalimdor", kind = "selflifetime", series = "victory",
         tier = t[1], goal = t[2], points = t[3], unit = "total victories",
         name = "Tor ilisar'thera'nal!", icon = { "achievement_leader_thrall", "Ability_Warrior_Rampage" },
-        desc = t[2] == 1 and "Be in the party or raid that takes all of Ashenvale on Overlord."
-            or ("Be in the party or raid that takes all of Ashenvale on Overlord %d times."):format(t[2]),
+        desc = ("Be in the party or raid that gets total Overlord victory in Ashenvale %d %s."):format(t[2],
+            t[2] == 1 and "time" or "times"),
     }
 end
 -- Bane of the Horde: Thrall, Cairne Bloodhoof or Sylvanas Windrunner slain
@@ -376,7 +379,7 @@ for mi = #Badges.BOUNTIES, 1, -1 do
         if t.icon then icon[#icon + 1] = BOUNTY_ICON[1] end   -- (never a question mark)
         children[#children + 1] = {
             id = pid .. ":" .. i, kind = "granted", points = 50, grantedBy = SUELEVIN,
-            month = m.month, index = i, level = t.level, target = t,
+            month = m.month, index = i, level = t.level, target = t, ended = m.ended or nil,
             name = "Hunt Target: " .. t.name, label = ("|cffffd100Lv %d|r  %s"):format(t.level, t.name), icon = icon,
             desc = ("Complete the level %d Huntress Training bounty: %s."):format(t.level, t.more or t.name),
         }
@@ -387,8 +390,8 @@ for mi = #Badges.BOUNTIES, 1, -1 do
         desc = ("Complete any Huntress Training bounty from %s.\nNo one in your party may be above the bounty's level."):format(m.label),
         -- (noInfo: no "Bounties: x / y" bar - we don't need that additional
         -- detail on these; the rows and their checks show it)
-        active = mi == #Badges.BOUNTIES,
-        extra = { month = m.month, noInfo = true },
+        active = mi == #Badges.BOUNTIES and not m.ended,
+        extra = { month = m.month, noInfo = true, ended = m.ended or nil },
         children = children,
     })
 end
@@ -414,7 +417,7 @@ end
 -- Moonstone for the kills (past Gold: 50,000 in all).
 Badges.LIST[#Badges.LIST + 1] = { id = "lt4", cat = "kalimdor", kind = "lifetime", tier = "moonstone", goal = 50000, points = 500,
     name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
-    desc = "Kill or assist in killing 50,000 Horde in Ashenvale, Mount Hyjal or Stonetalon." }
+    desc = "Kill or assist in killing 50,000 Horde in Northern Kalimdor." }
 
 ---------------------------------------------------------------------------
 -- TIER TRACKS: one card for all the tiers of a badge
@@ -976,14 +979,16 @@ function Badges.Arrange(key, result, sort)
 end
 
 -- Every badge they haven't earned, that can still be: closest to done
--- first (then the list's order). Nothing switched off, no past month's
--- bounties, and of a tier track only its lowest tier not earned. { b, e,
--- frac } each; frac is how far along (0 to 1).
+-- first (then the list's order). Nothing switched off, no past or ended
+-- month's bounties, and of a tier track only its lowest tier not earned.
+-- { b, e, frac } each; frac is how far along (0 to 1).
 function Badges.Unearned(result)
     local list = {}
+    local ended = {}
+    for _, m in ipairs(Badges.BOUNTIES) do if m.ended then ended[m.month] = true end end
     for i, b in ipairs(Badges.LIST) do
         local e = result.badges[b.id]
-        local past = b.month and Badges.BOUNTY and b.month ~= Badges.BOUNTY.month
+        local past = b.month and Badges.BOUNTY and (b.month ~= Badges.BOUNTY.month or ended[b.month])
         if e and e.times == 0 and not past and not Badges.CategorySoon(b.cat) and Badges.IsPage(b.cat) then
             local g = e.goal or b.goal or 1
             local v = math.max(0, math.min(e.value or 0, g))
