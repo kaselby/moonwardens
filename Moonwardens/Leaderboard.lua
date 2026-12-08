@@ -820,7 +820,7 @@ local function refresh(f)
     if f.view == "week" then
         f.reset:SetText(("Resets Tuesday  -  %s left"):format(duration(LB.NextReset() - now)))
     elseif f.view == "month" then
-        f.reset:SetText(("%s standings, Resets %s 1 (12:01am server time)  -  %s left"):format(LB.MonthName(curMonth),
+        f.reset:SetText(("%s standings, Resets %s 1  -  %s left"):format(LB.MonthName(curMonth),
             MONTH_NAMES[(curMonth + 1) % 12 + 1], duration(LB.MonthStart(curMonth + 1) - now)))
     elseif f.view == "lastmonth" then
         f.reset:SetText(LB.MonthName(curMonth - 1) .. " final standings")

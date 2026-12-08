@@ -24,11 +24,14 @@ local readable = ns.readable
 
 -- Call f(...) and return its results only if the call worked and the first
 -- result is readable; otherwise nothing.
+-- (No table: it's called many times a second, and each would be garbage.)
+local function tried(ok, ...)
+    if not ok or not readable((...)) then return end
+    return ...
+end
 function ns.try(f, ...)
     if type(f) ~= "function" then return end
-    local r = { pcall(f, ...) }
-    if not r[1] or not readable(r[2]) then return end
-    return select(2, unpack(r, 1, table.maxn(r)))
+    return tried(pcall(f, ...))
 end
 
 function ns.now() return GetTime() end

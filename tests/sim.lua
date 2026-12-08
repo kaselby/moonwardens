@@ -40,6 +40,28 @@ ns.Roster.Build()
 check(ns.Roster.Stats(false).race.Skyborne.label == "Skyborne", "race name shortened")
 check(s.level[7] == 2 and s.level[5] == 1 and s.level[4] == 1, "level bands")
 check(ns.Roster.Stats(true).total == 3, "online-only stats")
+-- Garbage: ns.try passes every result on (no table); a rebuild keeps each
+-- member's table (the roster updates often), and drops who left.
+check(select("#", ns.try(function() return 1, nil, 3 end)) == 3 and select(3, ns.try(function() return 1, nil, 3 end)) == 3
+    and ns.try(error) == nil and ns.try(nil) == nil, "try: all results, nothing on an error")
+do
+    local m = ns.Roster.Get("thalanor oakheart")
+    if jit then jit.off() end                          -- (its compiler's own memory would count)
+    ns.Roster.Build()
+    collectgarbage("collect"); collectgarbage("stop")
+    local kb = collectgarbage("count")
+    for _ = 1, 20 do ns.Roster.Build() end
+    kb = collectgarbage("count") - kb
+    collectgarbage("restart")
+    if jit then jit.on() end
+    check(ns.Roster.Get("thalanor oakheart") == m and m.rank == "Sentinel" and kb < 5, "roster rebuilt in place (" .. kb .. " KB)")
+    local gone = table.remove(W.roster)
+    ns.Roster.Build()
+    check(ns.Roster.Get("caelith shade") == nil and ns.Roster.Count() == 3, "a member who left is dropped")
+    W.roster[#W.roster + 1] = gone
+    ns.Roster.Build()
+    check(ns.Roster.Get("caelith shade") and ns.Roster.Count() == 4, "and back")
+end
 check(ns.UI.Pct(108, 130) == "83%" and ns.UI.Pct(1, 300) == "<1%" and ns.UI.Pct(0, 5) == "0%" and ns.UI.Pct(1, 0) == "", "percent")
 
 -- Comm: decode, membership, own messages, newer version
@@ -1685,7 +1707,7 @@ do
     local pg = LB.page
     pg.SetView("month")
     check(pg.view == "month" and pg.sub:GetText():find("^Horde kills in Northern Kalimdor")
-        and pg.reset:GetText():find("^December 2026 standings, Resets January 1 %(12:01am server time%)  %-  %d+ days? %d+ hours? left$")
+        and pg.reset:GetText():find("^December 2026 standings, Resets January 1  %-  %d+ days? %d+ hours? left$")
         and pg.rows[1].n:GetText() == 9, "This Month: " .. pg.sub:GetText() .. " / " .. pg.reset:GetText())
     pg.SetView("lastmonth")
     check(pg.view == "month" and not LB.ViewEnabled("lastmonth"), "Last Month can't be picked in December")
@@ -1760,6 +1782,34 @@ do
     ns.db.monthClaimed, ns.db.placementClaimed = keep.mc, keep.pc
     W.map = 1440
     LB.Recount()
+end
+
+-- Wyld Hunt: players near a bounty are noted only once a bounty has been
+-- seen (not every player in a city, each second); from the second it comes
+-- into view, so a high-level player already beside it still fails the kill.
+do
+    local seen, mobs = ns.Hunt.Debug()
+    local logged = {}
+    local realHunt = ns.Ledger.Hunt
+    ns.Ledger.Hunt = function(h) logged[#logged + 1] = h end
+    W.units.player = { guid = "Player-me" }
+    W.units.nameplate1 = { guid = "Player-9", name = "Bigblade Stranger" }   -- (level 60: the stub's)
+    W.advance(3)
+    check(next(seen) == nil, "Wyld Hunt: players not noted with no bounty about")
+    W.unitNames = W.unitNames or {}
+    W.unitNames.nameplate2 = "Vultros"
+    W.units.nameplate2 = { guid = "Creature-462" }
+    W.advance(1)
+    check(mobs["Creature-462"] and seen.Bigblade and seen.Bigblade.level == 60,
+        "Wyld Hunt: the bounty seen, and the player beside it noted the same second")
+    W.fire("PARTY_KILL", "Player-me", "Creature-462")
+    check(#logged == 1 and logged[1].n == 0 and logged[1].note:find("Bigblade (60) near", 1, true),
+        "Wyld Hunt: a level 60 beside the bounty fails the kill: " .. tostring(logged[1] and logged[1].note))
+    W.units.nameplate2, W.unitNames.nameplate2 = nil, nil
+    W.advance(362)                                     -- (5 minutes watching, then a minute to forget)
+    check(next(seen) == nil, "Wyld Hunt: players not noted again 5 minutes after the last bounty")
+    W.units.player, W.units.nameplate1 = nil, nil
+    ns.Ledger.Hunt = realHunt
 end
 
 local errs = {}
