@@ -232,13 +232,13 @@ C_Map = {
     end,
 }
 W.instance = false
-function IsInInstance() if W.instance then return true, "party" end return false, "none" end
+function IsInInstance() if W.instance then return true, W.instanceKind or "party" end return false, "none" end
 W.combat = false
 function UnitAffectingCombat() return W.combat end
 function UnitIsDeadOrGhost() return false end
 function UnitIsDead(u) return W.units[u] ~= nil and W.units[u].dead == true end
 function UnitLevel() return 60 end
-function GetGuildInfo() return "Moonwardens", "Warden-General", 0 end
+function GetGuildInfo() return W.guildName or "Moonwardens", "Warden-General", 0 end
 function IsIndoors() return false end
 W.radius = 233.33
 C_Minimap = { GetViewRadius = function() return W.radius end }

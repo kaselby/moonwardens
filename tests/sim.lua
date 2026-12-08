@@ -1812,6 +1812,49 @@ do
     ns.Ledger.Hunt = realHunt
 end
 
+-- Battlegrounds: the guild window is left to the game (its member details
+-- are secret there); opening our pages says so, each time.
+do
+    check(not ns.InBattleground(), "not in a battleground out in the world")
+    W.instance, W.instanceKind = true, "party"
+    check(not ns.InBattleground(), "a dungeon isn't a battleground")
+    W.instanceKind = "pvp"
+    check(ns.InBattleground(), "Alterac Valley is")
+    local n0 = #W.prints
+    check(ns.GuildTabs.Toggle(5) == true and ns.GuildTabs.Toggle(5) == true and #W.prints == n0 + 2
+        and W.prints[#W.prints]:find("off in battlegrounds", 1, true), "in a battleground: the note, every time")
+    W.instance, W.instanceKind = false, nil
+    check(not ns.InBattleground(), "out again")
+end
+
+-- Locations are only for characters in the Moonwardens: another guild (or an
+-- alt logging in after a Moonwarden) sends, takes in and shows none.
+do
+    W.advance(2)
+    recv("P|1|1440|0.5000|0.5000|0|0|60", "Thalanor-Oakheart")
+    check(ns.InMoonwardens() and P.All()["thalanor oakheart"] ~= nil, "in the Moonwardens: a guildie's dot")
+    W.guildName = "Some Other Guild"
+    W.advance(1.5)
+    check(not ns.InMoonwardens(), "another guild isn't the Moonwardens")
+    check(next(P.All()) == nil and P.Get("thalanor oakheart") == nil, "another guild: no dots, even ones kept from before")
+    local sentP = countSent("P")
+    W.advance(20)
+    check(countSent("P") == sentP, "another guild: my position isn't sent")
+    ns.Comm.Send({ "A", ns.Comm.PROTO, "1", 1440, "0.5", "0.5", 0, "help" }, "GUILD")
+    W.advance(1)
+    check(lastSent("A") == nil or lastSent("A").m ~= "A|1|1|1440|0.5|0.5|0|help", "another guild: no alert goes out")
+    recv("A|1|99|1440|0.5200|0.5000|0|help", "Thalanor-Oakheart")
+    check(ns.Alert.Current() == nil, "another guild: an alert isn't taken in")
+    local n0 = #W.prints
+    ns.Alert.Send()
+    check(#W.prints == n0 + 1 and W.prints[#W.prints]:find("only for characters in the Moonwardens", 1, true),
+        "another guild: the alert button says why")
+    W.guildName = nil
+    W.advance(1.5)
+    recv("P|1|1440|0.5000|0.5000|0|0|60", "Thalanor-Oakheart")
+    check(P.All()["thalanor oakheart"] ~= nil, "back in the Moonwardens: dots again")
+end
+
 local errs = {}
 for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))

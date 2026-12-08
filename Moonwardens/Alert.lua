@@ -111,6 +111,7 @@ end
 function Alert.Send()
     if active then return Alert.Ping() end
     if not IsInGuild() then ns.print("you're not in a guild.") return end
+    if not ns.InMoonwardens() then ns.print("alerts are only for characters in the Moonwardens.") return end
     local map, x, y = ns.Position.ReadMine()
     if not (map and x) then ns.print("can't send an alert here (no map position).") return end
     active = { id = newId(), at = ns.now(), map = map, x = x, y = y, responders = {}, order = {} }
@@ -219,7 +220,7 @@ function Alert.Respond()
 end
 
 function Alert.Current()
-    if current and ns.now() - current.at > LIFETIME then current = nil end
+    if current and (ns.now() - current.at > LIFETIME or not ns.InMoonwardens()) then current = nil end
     return current
 end
 

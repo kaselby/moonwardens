@@ -10,6 +10,12 @@ Comm.handlers = {}       -- type -> fn(fields, sender, senderKey, channel)
 Comm.lastHeard = {}      -- key -> time of their last message (any type)
 Comm.stats = { sent = 0, recv = 0, dropped = 0, ignored = 0 }
 
+-- Messages that say where guildies are: positions (Position.lua), alerts
+-- (Alert.lua), layer sightings (LayerLink.lua). Only sent and taken in by a
+-- character in the Moonwardens (ns.InMoonwardens).
+Comm.LOCATION = { P = true, Q = true, PQ = true, A = true, R = true, E = true, F = true, LR = true, LN = true }
+local function placeBlocked(kind) return Comm.LOCATION[kind] and not ns.InMoonwardens() end
+
 local SPACING = 0.25     -- seconds between sends (LayerLab: 4/s passed with no loss)
 local queue = {}         -- { msg, channel, target, kind }
 local lastSend = -10
@@ -28,6 +34,7 @@ end
 -- Queue a message. `kind` lets a newer message replace an older unsent one of
 -- the same kind (positions: only the latest matters).
 function Comm.Send(fields, channel, target, kind)
+    if placeBlocked(fields[1]) then return end
     local msg = table.concat(fields, "|")
     if #msg > 254 then
         Comm.stats.dropped = Comm.stats.dropped + 1
@@ -48,6 +55,7 @@ end
 -- screen or logout, when the queue won't get another pump.
 function Comm.SendNow(fields, channel, target)
     if channel == "GUILD" and not IsInGuild() then return end
+    if placeBlocked(fields[1]) then return end
     lastSend = ns.now()
     return rawSend(table.concat(fields, "|"), channel, target)
 end
@@ -80,6 +88,10 @@ local function onMessage(prefix, text, channel, sender)
     local f = { strsplit("|", text) }
     local kind, proto = f[1], tonumber(f[2])
     if not proto then return end
+    if placeBlocked(kind) then
+        Comm.stats.ignored = Comm.stats.ignored + 1
+        return
+    end
     if proto > Comm.PROTO then
         if not newerSeen then
             newerSeen = true

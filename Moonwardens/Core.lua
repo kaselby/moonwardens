@@ -36,6 +36,37 @@ end
 
 function ns.now() return GetTime() end
 
+-- In a battleground (or arena)? There the guild window's member details are
+-- secret, and the game's own roster code errors if anything of ours has
+-- touched the window: we leave it to the game there (GuildTabs, RosterLayer,
+-- GuildInfoStats).
+function ns.InBattleground()
+    local inside, kind = ns.try(IsInInstance)
+    return inside == true and (kind == "pvp" or kind == "arena")
+end
+ns.BG_GUILD_NOTE = "Moonwardens' guild window tabs and roster extras are off in battlegrounds. They're back when you leave."
+
+-- Is this character in the Moonwardens? Guildies' locations (map dots,
+-- alerts, layers) are only sent, taken in and shown then: another guild with
+-- the addon, a guildless alt, or an alt logging in after a Moonwarden (the
+-- saved dots are account-wide) sees none. Checked at most once a second; a
+-- name the game hides (a battleground) keeps the last answer. Not in a guild,
+-- or the name not known yet (just after login), is no.
+ns.GUILD_NAME = "Moonwardens"
+local inMoonwardens, checkedAt = false, -10
+function ns.InMoonwardens()
+    local t = GetTime()
+    if t - checkedAt < 1 then return inMoonwardens end
+    checkedAt = t
+    local okG, guilded = pcall(IsInGuild)
+    if not okG or not ns.readable(guilded) then return inMoonwardens end
+    if guilded ~= true then inMoonwardens = false; return false end
+    local ok, name = pcall(GetGuildInfo, "player")
+    if not ok or not ns.readable(name) then return inMoonwardens end    -- (hidden: as it was)
+    inMoonwardens = name == ns.GUILD_NAME
+    return inMoonwardens
+end
+
 -- Layers: off for the stable release (the detection is too unsure to show).
 -- Off, nothing reads or works out a layer: no creature or nameplate reading
 -- (Layer.lua), no sightings or layer numbers between guildies (LayerLink.lua),
