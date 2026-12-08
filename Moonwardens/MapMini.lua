@@ -245,29 +245,43 @@ local function updatePip(map, px, py, w, h, ppy, facing, half)
     pip:Show()
 end
 
+-- Is there anything to draw on the minimap in `map`: a group (its tooltips),
+-- an alert's pip there, or a guildie's dot?
+local function anythingIn(map)
+    if not map then return false end
+    if (ns.try(GetNumGroupMembers) or 0) > 0 then return true end
+    if ns.Alert and ns.Alert.PipTarget() == map then return true end
+    if ns.db.minimapDots then
+        for _, g in pairs(ns.Position.All()) do
+            if g.map == map then return true end
+        end
+    end
+    return false
+end
+
 function MapMini.Update()
     if inInstance() then hideFrom(0); hideHalos(); pip:Hide(); return end
+    -- Nothing to draw: no position read (it makes a table, 20 times a second).
+    if not anythingIn(ns.try(C_Map.GetBestMapForUnit, "player")) then
+        hideFrom(0); hideHalos(); pip:Hide()
+        if #groupSpots > 0 then groupSpots = {} end
+        return
+    end
+    -- (my position, the zone's size and the minimap's scale: read once a tick,
+    -- for the pip and the dots both; each position read makes a table)
     local map, px, py = ns.Position.ReadMine()
-    if map and px then
-        local w, h = MapMini.ZoneSize(map)
-        if w then
-            local half = Minimap:GetWidth() / 2
-            local facing = rotating() and ns.try(GetPlayerFacing) or nil
-            if facing and type(facing) ~= "number" then facing = nil end
-            updatePip(map, px, py, w, h, half / MapMini.ViewRadius(), facing, half)
-        end
+    local w, h, half, ppy, facing
+    if map and px and py then w, h = MapMini.ZoneSize(map) end
+    if w then
+        half = Minimap:GetWidth() / 2
+        ppy = half / MapMini.ViewRadius()
+        facing = rotating() and ns.try(GetPlayerFacing) or nil
+        if facing and type(facing) ~= "number" then facing = nil end
+        updatePip(map, px, py, w, h, ppy, facing, half)
     else
         pip:Hide()
     end
-    if not ns.db.minimapDots then hideFrom(0); hideHalos(); return end
-    local map, px, py = ns.Position.ReadMine()
-    if not (map and px and py) then hideFrom(0); hideHalos(); return end
-    local w, h = MapMini.ZoneSize(map)
-    if not w then hideFrom(0); hideHalos(); return end
-    local half = Minimap:GetWidth() / 2
-    local ppy = half / MapMini.ViewRadius()
-    local facing = rotating() and ns.try(GetPlayerFacing) or nil
-    if facing and type(facing) ~= "number" then facing = nil end
+    if not ns.db.minimapDots or not w then hideFrom(0); hideHalos(); return end
     local limit = half - DOT_SIZE / 2 - 1
     -- (group guildies: where the game draws them, for their tooltip)
     local spots = {}

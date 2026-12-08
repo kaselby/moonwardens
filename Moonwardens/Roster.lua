@@ -24,33 +24,53 @@ local function raceOf(guid)
     end
 end
 
+-- Built often (every roster update), so it makes no garbage: each member's
+-- table is kept and refilled, and a name's key and address are worked out
+-- once (names don't change).
+local named = {}     -- roster name -> { key, address }
+local stamp = 0      -- this build's number: a member it didn't read has left
+local function keysOf(name)
+    if type(name) ~= "string" or not ns.readable(name) then return nil end
+    local k = named[name]
+    if not k then
+        k = { ns.key(name), ns.address(name) }
+        named[name] = k
+    end
+    return k[1], k[2]
+end
+
 function Roster.Build()
     lastBuild = ns.now()
     local n = ns.try(GetNumGuildMembers) or 0
-    local fresh, c = {}, 0
+    local c = 0
+    stamp = stamp + 1
+    local R = ns.readable
     for i = 1, n do
         local name, rank, rankIndex, level, class, zone, _, _, online, _, classFile, _, _, _, _, _, guid =
             ns.try(GetGuildRosterInfo, i)
-        local key = ns.key(name)
-        local R = ns.readable
+        local key, address = keysOf(name)
         if key and not (R(rank) and R(rankIndex) and R(level) and R(class) and R(zone) and R(online)
                 and R(classFile) and R(guid)) then
             -- (some of it secret: as last read, if we have them)
-            if members[key] then fresh[key] = members[key]; c = c + 1 end
+            if members[key] then members[key].stamp = stamp; c = c + 1 end
             key = nil
         end
         if key then
             local race, raceFile = raceOf(guid)
-            fresh[key] = {
-                key = key, name = name, address = ns.address(name), rank = rank, rankIndex = rankIndex,
-                level = level, class = class, classFile = classFile, zone = zone,
-                online = online and true or false, guid = guid, race = race, raceFile = raceFile,
-            }
+            local m = members[key]
+            if not m then m = {}; members[key] = m end
+            m.key, m.name, m.address, m.rank, m.rankIndex = key, name, address, rank, rankIndex
+            m.level, m.class, m.classFile, m.zone = level, class, classFile, zone
+            m.online, m.guid, m.race, m.raceFile = online and true or false, guid, race, raceFile
+            m.stamp = stamp
             c = c + 1
         end
     end
     if c > 0 then
-        members, count, loaded = fresh, c, true
+        for key, m in pairs(members) do
+            if m.stamp ~= stamp then members[key] = nil end      -- (left the guild)
+        end
+        count, loaded = c, true
         if ns.fire then ns.fire("ROSTER") end
     end
 end

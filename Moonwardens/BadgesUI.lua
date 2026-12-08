@@ -363,15 +363,15 @@ local function iconExists(path)
 end
 local function setIcon(tex, names)
     for _, n in ipairs(names or {}) do
-        local path = "Interface\\Icons\\" .. n
-        if iconExists(path) then
+        local path = Badges.IconPath(n)          -- (a path, or an item's own icon: a file id)
+        if path and (type(path) == "number" or iconExists(path)) then
             local ok, res = pcall(tex.SetTexture, tex, path)
             if ok and res ~= false then return end
         end
     end
     -- (none the game says it has: the first anyway, as before, else the "?")
-    local first = names and names[1]
-    if first and pcall(tex.SetTexture, tex, "Interface\\Icons\\" .. first) then return end
+    local first = names and Badges.IconPath(names[1])
+    if first and pcall(tex.SetTexture, tex, first) then return end
     tex:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
 end
 
@@ -1118,7 +1118,8 @@ local function fillCard(c, b, e, key, result, opts)
     elseif b.kind == "placement" then
         c.progress:SetShown(false)
         c.info:SetShown(true)
-        c.info:SetText("Claimed a day after the weekly reset, from last week's final standings.")
+        c.info:SetText(b.monthly and "Claimed on the first day of each month, from last month's final standings."
+            or "Claimed a day after the weekly reset, from last week's final standings.")
     elseif b.kind == "selfcount" then
         c.progress:SetShown(false)              -- (how often shows by the title)
         c.info:SetShown(false)
@@ -1218,7 +1219,8 @@ local function fillCard(c, b, e, key, result, opts)
     c.dateBg:SetShown(earned)
     c.check:SetShown(earned)
     c.date:SetShown(earned)
-    if earned then c.date:SetText(Badges.WeekDate(e.last)) end
+    -- (a month's: the day it was claimed, not the start of a week)
+    if earned then c.date:SetText(b.monthly and e.lastAt and date("%m/%d/%y", e.lastAt) or Badges.WeekDate(e.last)) end
     return h
 end
 

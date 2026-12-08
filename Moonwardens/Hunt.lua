@@ -10,11 +10,15 @@
 -- players), targets, mouseover, and the buffs on my party with their
 -- caster. Someone off every nameplate who damaged the mob goes unseen; the
 -- evidence says which nameplates were on, for the granter to weigh.
+-- Players are only noted while a bounty is about (seen in the last
+-- WATCH_FOR seconds; from the moment it comes into view): not in a city.
 local _, ns = ...
 local Hunt = {}
 ns.Hunt = Hunt
 
 local WINDOW = 30
+local WATCH_FOR = 300   -- players are noted this long after a bounty was last seen
+local bountyAt = -1e9   -- when one was last seen
 local seen = {}      -- player name -> { level, at } (outside my party)
 local helpers = {}   -- player name -> { level, at } (outside my party; buffed it)
 local mobs = {}      -- guid -> { idx, name, tapDenied, at } (bounties I've seen)
@@ -23,14 +27,22 @@ local patrols = {}   -- bounty index -> { at, down = { name = true }, fails = {}
 
 -- Which bounty a creature is (its index), and its own name. A bounty with
 -- `names` is a patrol: any of them.
+-- (Every creature on a nameplate is looked up each second: by a table of
+-- names, made once for the month's bounties.)
+local byName, byNameOf      -- lower-case name -> { index, name }; for that targets list
 local function bountyIndex(name)
     if type(name) ~= "string" or not ns.readable(name) then return nil end
-    local low = name:lower()
-    for i, t in ipairs(ns.Badges.BOUNTY.targets) do
-        for _, n in ipairs(t.names or { t.name }) do
-            if n:lower() == low then return i, n end
+    local targets = ns.Badges.BOUNTY.targets
+    if byNameOf ~= targets then
+        byName, byNameOf = {}, targets
+        for i, t in ipairs(targets) do
+            for _, n in ipairs(t.names or { t.name }) do
+                byName[n:lower()] = byName[n:lower()] or { i, n }
+            end
         end
     end
+    local e = byName[name:lower()]
+    if e then return e[1], e[2] end
 end
 
 -- My party (or raid) by GUID -> unit; me included.
@@ -54,14 +66,16 @@ local function look(unit, members, now)
     local guid = ns.try(UnitGUID, unit)
     if not guid then return end
     if ns.try(UnitIsPlayer, unit) == true then
-        if members[guid] then return end
+        if members[guid] or now - bountyAt > WATCH_FOR then return end
         local name, level = ns.try(UnitName, unit), ns.try(UnitLevel, unit)
         if type(name) == "string" and type(level) == "number" and ns.readable(name) and ns.readable(level) then
-            seen[name] = { level = level, at = now }
+            local s = seen[name]                     -- (kept: a city's worth of plates, each second)
+            if s then s.level, s.at = level, now else seen[name] = { level = level, at = now } end
         end
     else
         local idx, who = bountyIndex(ns.try(UnitName, unit))
         if idx then
+            bountyAt = now
             local m = mobs[guid] or { idx = idx, name = who }
             m.at = now
             local td = ns.try(UnitIsTapDenied, unit)
@@ -92,13 +106,22 @@ local function lookBuffs(members, now)
     end
 end
 
+local LOOK_AT = { "target", "mouseover", "focus", "targettarget" }
+local function lookAround(members, now)
+    for i = 1, 40 do look("nameplate" .. i, members, now) end
+    for _, u in ipairs(LOOK_AT) do look(u, members, now) end
+    for _, u in pairs(members) do if u ~= "player" then look(u .. "target", members, now) end end
+end
 local function scan()
     local now = ns.now()
     local members = party()
-    for i = 1, 40 do look("nameplate" .. i, members, now) end
-    for _, u in ipairs({ "target", "mouseover", "focus", "targettarget" }) do look(u, members, now) end
-    for _, u in pairs(members) do if u ~= "player" then look(u .. "target", members, now) end end
-    lookBuffs(members, now)
+    local watching = now - bountyAt <= WATCH_FOR
+    lookAround(members, now)
+    if now - bountyAt <= WATCH_FOR then
+        -- (a bounty just came into view: the players around it too, this second)
+        if not watching then lookAround(members, now) end
+        lookBuffs(members, now)
+    end
     for k, s in pairs(seen) do if now - s.at > WINDOW * 2 then seen[k] = nil end end
     for k, s in pairs(helpers) do if now - s.at > WINDOW * 2 then helpers[k] = nil end end
     for k, m in pairs(mobs) do if now - m.at > 600 then mobs[k] = nil end end
@@ -197,6 +220,9 @@ local function onKill(attacker, victim)
             t.name, t.names and "have" or "has", table.concat(fails, ", ")))
     end
 end
+
+-- For tests.
+function Hunt.Debug() return seen, mobs end
 
 ns.onLogin(function()
     ns.every(1, scan, "hunt scan")

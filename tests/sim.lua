@@ -40,6 +40,28 @@ ns.Roster.Build()
 check(ns.Roster.Stats(false).race.Skyborne.label == "Skyborne", "race name shortened")
 check(s.level[7] == 2 and s.level[5] == 1 and s.level[4] == 1, "level bands")
 check(ns.Roster.Stats(true).total == 3, "online-only stats")
+-- Garbage: ns.try passes every result on (no table); a rebuild keeps each
+-- member's table (the roster updates often), and drops who left.
+check(select("#", ns.try(function() return 1, nil, 3 end)) == 3 and select(3, ns.try(function() return 1, nil, 3 end)) == 3
+    and ns.try(error) == nil and ns.try(nil) == nil, "try: all results, nothing on an error")
+do
+    local m = ns.Roster.Get("thalanor oakheart")
+    if jit then jit.off() end                          -- (its compiler's own memory would count)
+    ns.Roster.Build()
+    collectgarbage("collect"); collectgarbage("stop")
+    local kb = collectgarbage("count")
+    for _ = 1, 20 do ns.Roster.Build() end
+    kb = collectgarbage("count") - kb
+    collectgarbage("restart")
+    if jit then jit.on() end
+    check(ns.Roster.Get("thalanor oakheart") == m and m.rank == "Sentinel" and kb < 5, "roster rebuilt in place (" .. kb .. " KB)")
+    local gone = table.remove(W.roster)
+    ns.Roster.Build()
+    check(ns.Roster.Get("caelith shade") == nil and ns.Roster.Count() == 3, "a member who left is dropped")
+    W.roster[#W.roster + 1] = gone
+    ns.Roster.Build()
+    check(ns.Roster.Get("caelith shade") and ns.Roster.Count() == 4, "and back")
+end
 check(ns.UI.Pct(108, 130) == "83%" and ns.UI.Pct(1, 300) == "<1%" and ns.UI.Pct(0, 5) == "0%" and ns.UI.Pct(1, 0) == "", "percent")
 
 -- Comm: decode, membership, own messages, newer version
@@ -573,12 +595,13 @@ W.map = 1413
 check(not LB.Counts(), "the Barrens doesn't count")
 W.map = 1440
 W.advance(1)
-check(countSent("H") == nH + 1 and lastSent("H").m == "H|1|" .. wk .. "|5", "one debounced H: " .. tostring(lastSent("H") and lastSent("H").m))
+local function hIs(m, n) return m and m:sub(1, #("H|1|" .. wk .. "|" .. n .. "|")) == "H|1|" .. wk .. "|" .. n .. "|" end
+check(countSent("H") == nH + 1 and hIs(lastSent("H").m, 5), "one debounced H (the week's count, then the month's): " .. tostring(lastSent("H") and lastSent("H").m))
 W.hk = 4; W.fire("PLAYER_PVP_KILLS_CHANGED"); W.advance(5)
 W.hk = 5; W.fire("PLAYER_PVP_KILLS_CHANGED"); W.advance(5)
 check(countSent("H") == nH + 1, "no second H within 30 s")
 W.advance(25)
-check(countSent("H") == nH + 2 and lastSent("H").m == "H|1|" .. wk .. "|7", "then one H with the latest count")
+check(countSent("H") == nH + 2 and hIs(lastSent("H").m, 7), "then one H with the latest count")
 -- Receiving H
 recv("H|1|" .. wk .. "|50", "Thalanor-Oakheart")
 recv("H|1|" .. wk .. "|40", "Thalanor-Oakheart")
@@ -654,10 +677,11 @@ do
         "heading tooltip lists the zones that count")
 end
 check(pg.foot:GetText():find("Thalanor Oakheart|r (241)", 1, true), "last week's winner in the footer: " .. pg.foot:GetText())
-pg.tabs[2]._scripts.OnClick(pg.tabs[2])
-check(pg.sub:GetText():find("Final standings", 1, true) and pg.reset:GetText() == "" and pg.total:GetText():find("^Guild Total ")
+pg.SetView("lastweek")
+check(pg.sub:GetText():find("^Horde kills in Northern Kalimdor") and pg.reset:GetText():find("^Last week's final standings, %a+ %d+ %- %a+ %d+$")
+    and pg.total:GetText():find("^Guild Total ")
     and pg.rows[1].n:GetText() == 241 and not pg.rows[2]:IsShown(), "last week view")
-pg.tabs[1]._scripts.OnClick(pg.tabs[1])
+pg.SetView("week")
 SlashCmdList.MOONWARDENS("hk")
 check(W.prints[#W.prints - 1]:find("5 Horde kills", 1, true) and W.prints[#W.prints]:find("Counts in Ashenvale", 1, true),
     "/mw hk: my kills, and where they count")
@@ -1284,10 +1308,10 @@ do
     GetServerTime = function() return math.floor(B.FRESH_START + 400000 + W.clock) end   -- (whole seconds, as the game's)
     local keepRank, keepAsked, keepTest = W.roster[1][2], ns.db.rankRequested, ns.db.testMode
     ns.db.testMode = nil
-    local function asked()
+    local function asked(id)
         local n = 0
         for _, m in ipairs(W.sent) do
-            if m.m:find("^BL|1|[^|]+|request|%d+|" .. ns.meKey .. "|" .. ns.meKey .. "|hr|") then n = n + 1 end
+            if m.m:find("^BL|1|[^|]+|request|%d+|" .. ns.meKey .. "|" .. ns.meKey .. "|" .. (id or "hr") .. "|") then n = n + 1 end
         end
         return n
     end
@@ -1298,18 +1322,24 @@ do
         L.CheckClaims()
         W.advance(5)                                      -- (anything sent goes out)
     end
-    local n0 = asked()
+    local n0, s0 = asked(), asked("sr")
     firstLogin("Warden-General")
     check(asked() == n0 and not ns.db.rankRequested.hr, "an officer's first login: no Vengeance Abides request")
     firstLogin("Glaivemistress")
     check(asked() == n0, "the guild's top rank: none either")
     firstLogin("Sentinel")
     check(asked() == n0, "a rank below Huntress: none")
+    -- Sentinel (Kalimdor Defense): the same, for the rank of Sentinel.
+    check(asked("sr") == s0 + 1 and ns.db.rankRequested.sr, "a Sentinel's first login: a Sentinel request")
+    check(B.Get("sr").cat == "kalimdor" and B.Get("sr").name == "Sentinel", "Sentinel: on Kalimdor Defense")
+    L.CheckClaims(); W.advance(5)
+    check(asked("sr") == s0 + 1, "Sentinel: not again")
     firstLogin("Huntress")
     L.CheckClaims(); W.advance(5)
     check(asked() == n0 + 1, "and not again")
+    check(asked("sr") == s0 + 1, "a Huntress: no Sentinel request")
     -- (put back: the rank, and the request made here gone from the ledger)
-    for id, e in pairs(ns.db.ledger) do if e.kind == "request" and e.badge == "hr" and e.who == ns.meKey then ns.db.ledger[id] = nil end end
+    for id, e in pairs(ns.db.ledger) do if e.kind == "request" and (e.badge == "hr" or e.badge == "sr") and e.who == ns.meKey then ns.db.ledger[id] = nil end end
     W.roster[1][2] = keepRank
     ns.Roster.Build()
     ns.db.rankRequested, ns.db.testMode = keepAsked, keepTest
@@ -1593,6 +1623,193 @@ do
     check(lbClaims("lb2") == before2 + 1 and lbClaims("lb1") == before1,
         "Chosen of Elune: the week after the fresh start claimed, 2nd place, once")
     GetServerTime, ns.db.placementClaimed, ns.db.board = realGST, keepPC, keepBoard
+end
+
+-- The monthly board: calendar months on the realm's clock (here 8 hours
+-- behind UTC), turning on the 1st at 12:01am; my month counted from my
+-- kill log by the zones that count now; sent on H, the board on HM; This
+-- Month and Last Month in the view dropdown (Last Month greyed out until
+-- January 2027); Light of the Full Moon claimed by the month's winner.
+do
+    local B, L, LB = ns.Badges, ns.Ledger, ns.Leaderboard
+    local me, tha = ns.meKey, ns.key("Thalanor-Oakheart")
+    local realGST = GetServerTime
+    local keep = { kills = ns.db.kills[me], mb = ns.db.monthBoard, board = ns.db.board,
+        mc = ns.db.monthClaimed, pc = ns.db.placementClaimed }
+    local T = 0
+    GetServerTime = function() return T end
+    GetGameTime = function()
+        local t = GetServerTime() - 8 * 3600
+        return tonumber(os.date("!%H", t)), tonumber(os.date("!%M", t))
+    end
+    local DEC, JAN = 2026 * 12 + 11, 2027 * 12
+    T = 1796000000                                     -- (any moment: for the offset)
+    check(LB.RealmOffset() == -8 * 3600, "realm offset from the realm's clock: " .. LB.RealmOffset())
+    local decStart, janStart = LB.MonthStart(DEC), LB.MonthStart(JAN)
+    check(os.date("!%Y-%m-%d %H:%M", decStart) == "2026-12-01 08:01" and os.date("!%Y-%m-%d %H:%M", janStart) == "2027-01-01 08:01",
+        "months start on the 1st, 12:01am realm time: " .. os.date("!%Y-%m-%d %H:%M", decStart))
+    check(LB.MonthOf(decStart) == DEC and LB.MonthOf(decStart - 1) == DEC - 1 and LB.MonthOf(janStart - 1) == DEC
+        and LB.MonthOf(janStart) == JAN, "the month a moment is in")
+    check(LB.MonthName(DEC) == "December 2026" and LB.MonthName(JAN) == "January 2027", "month names")
+
+    -- My month, from the log: by today's zones (Darkshore counts, even
+    -- logged before it did), not the Barrens, an instance, or Stonetalon
+    -- off its Peak; 12:00am-12:01am on the 1st is still November.
+    ns.db.kills[me] = {
+        { t = decStart - 30, m = 1440, k = 1 },
+        { t = decStart + 10, m = 1439 },
+        { t = decStart + 100, m = 1413 },
+        { t = decStart + 200, m = 1440, i = 1 },
+        { t = decStart + 300, m = 1442, sz = "Stonetalon Peak" },
+        { t = decStart + 400, m = 1442, sz = "Sun Rock Retreat" },
+        { t = decStart + 500, z = "Felwood" },
+    }
+    ns.db.monthBoard, ns.db.board, ns.db.monthClaimed, ns.db.placementClaimed = {}, {}, {}, {}
+    T = decStart + 6 * 86400
+    LB.Recount()
+    check(LB.Month() == DEC and LB.MineMonth() == 3 and LB.MineMonth(DEC - 1) == 1,
+        "month recounted from the log: " .. LB.MineMonth() .. " in December, " .. LB.MineMonth(DEC - 1) .. " in November")
+    -- Kills now: one more each, and no message per kill - H at most every
+    -- 30 s (the first at once, the rest held), carrying both counts.
+    W.advance(40)
+    local nH = countSent("H")
+    W.map, W.instance = 1447, false
+    W.fire("PARTY_KILL", "Player-1-0001", "Player-9-0M01"); W.advance(1)
+    W.fire("PARTY_KILL", "Player-1-0001", "Player-9-0M02"); W.advance(1)
+    check(LB.MineMonth() == 5, "kills in Azshara add to the month: " .. LB.MineMonth())
+    W.advance(35)
+    local h = lastSent("H")
+    check(countSent("H") == nH + 2 and h and h.m:sub(-#("|" .. DEC .. "|5")) == "|" .. DEC .. "|5",
+        "two kills in a second: the first H at once, then one held, with the month's count: " .. tostring(h and h.m))
+
+    -- Theirs: on H (older versions send only the week), and the board on HM.
+    local wk = LB.Week()
+    recv("H|1|" .. wk .. "|3|" .. DEC .. "|9", "Thalanor-Oakheart")
+    recv("H|1|" .. wk .. "|4", "Caelith-Shade")
+    W.fire("CHAT_MSG_ADDON", "MWG1", "HM|1|" .. DEC .. "|Velanya-Dawnleaf:2,Random-Stranger:70,Thalanor-Oakheart:6", "WHISPER", "Caelith-Shade")
+    local rows = LB.MonthRows(DEC)
+    check(#rows == 3 and rows[1].key == tha and rows[1].c == 9 and rows[2].key == me and rows[3].c == 2,
+        "the month's board from H and HM: highest kept, stranger not shown, no month from an old H")
+    local idx
+    for i, k in ipairs(LB.Repliers(tha)) do if k == me then idx = i end end
+    local nHM = countSent("HM")
+    recv("HQ|1|" .. wk .. "|" .. idx, "Thalanor-Oakheart")
+    W.advance(15)                                      -- (queued behind the weeks' HS)
+    local decHM = false
+    for _, m in ipairs(W.sent) do
+        if m.m:sub(1, #("HM|1|" .. DEC .. "|")) == "HM|1|" .. DEC .. "|" and m.ch == "WHISPER" and m.to == "Thalanor-Oakheart"
+            and m.m:find("Thalanor-Oakheart:9", 1, true) then decHM = true end
+    end
+    check(countSent("HM") > nHM and decHM, "asked for the board: the month's goes with it, on HM")
+
+    -- The page: the dropdown's This Month; Last Month greyed out in December.
+    ns.ToggleWindow(5)
+    local pg = LB.page
+    pg.SetView("month")
+    check(pg.view == "month" and pg.sub:GetText():find("^Horde kills in Northern Kalimdor")
+        and pg.reset:GetText():find("^December 2026 standings, Resets January 1  %-  %d+ days? %d+ hours? left$")
+        and pg.rows[1].n:GetText() == 9, "This Month: " .. pg.sub:GetText() .. " / " .. pg.reset:GetText())
+    pg.SetView("lastmonth")
+    check(pg.view == "month" and not LB.ViewEnabled("lastmonth"), "Last Month can't be picked in December")
+    local made = {}
+    local root = { CreateRadio = function(_, text)
+        local d = { text = text, enabled = true }
+        function d:SetEnabled(v) self.enabled = v end
+        function d:SetTooltip(fn) self.tip = fn end
+        made[#made + 1] = d
+        return d
+    end }
+    pg.menu(nil, root)
+    local tipLines = {}
+    if made[4] and made[4].tip then made[4].tip({ AddLine = function(_, t) tipLines[#tipLines + 1] = t end }) end
+    check(#made == 4 and made[1].text == "This Week" and made[3].text == "This Month" and made[3].enabled
+        and made[4].text == "Last Month" and made[4].enabled == false and (tipLines[2] or ""):find("Starts in January", 1, true),
+        "the dropdown: four views, Last Month greyed out, saying when it starts")
+
+    -- The month turns at 12:01am: a kill a minute before is December's.
+    T = janStart - 30
+    W.fire("PARTY_KILL", "Player-1-0001", "Player-9-0M03"); W.advance(11)
+    check(LB.MineMonth(DEC) == 6, "a kill at 12:00am on the 1st: still December")
+    T = janStart + 30
+    W.fire("PARTY_KILL", "Player-1-0001", "Player-9-0M04"); W.advance(11)
+    check(LB.Month() == JAN and LB.MineMonth() == 1 and LB.MineMonth(DEC) == 6, "12:01am: January, counted afresh")
+    check(LB.ViewEnabled("lastmonth"), "Last Month open in January")
+    pg.SetView("lastmonth")
+    check(pg.view == "lastmonth" and pg.reset:GetText() == "December 2026 final standings" and pg.rows[1].n:GetText() == 9,
+        "Last Month: December's final standings")
+    pg.SetView("month")
+    check(pg.foot:GetText():find("Last month's winner:", 1, true) and pg.foot:GetText():find("(9)", 1, true),
+        "This Month's footer: last month's winner")
+    pg.SetView("week")
+    ns.ToggleWindow()
+
+    -- Light of the Full Moon: the winner's, a day after the month turns, once.
+    local lm = B.Get("lm1")
+    check(lm and lm.name == "Light of the Full Moon" and lm.cat == "kalimdor" and lm.monthly and lm.place == 1,
+        "Light of the Full Moon: on Kalimdor Defense, first place of a month")
+    check(B.IconPath("Spell_Nature_MoonGlow") == "Interface\\Icons\\Spell_Nature_MoonGlow" and B.IconPath("item:14155") == nil,
+        "icons: a name's path; an item the game doesn't know: the next in the list")
+    local function lmClaims()
+        local n = 0
+        for _, m in ipairs(W.sent) do
+            if m.m:find("^BL|1|[^|]+|claim|%d+|" .. me .. "|" .. me .. "|lm1|") then n = n + 1 end
+        end
+        return n
+    end
+    local n0 = lmClaims()
+    ns.db.monthBoard[DEC][me].c = 12                   -- (first, over Thalanor's 9)
+    T = janStart + 3 * 3600 - 60; L.CheckClaims(); W.advance(3)
+    check(lmClaims() == n0, "Light of the Full Moon: not in the first 3 hours")
+    T = janStart + 3 * 3600 + 60; L.CheckClaims(); L.CheckClaims(); W.advance(3)
+    check(lmClaims() == n0 + 1, "Light of the Full Moon: claimed by December's winner, once")
+    check(B.Mine().badges.lm1.times == 1, "Light of the Full Moon: earned")
+    -- Second place: nothing. (A fresh claim state; Thalanor ahead.)
+    ns.db.monthClaimed = {}
+    ns.db.monthBoard[DEC][me].c = 1
+    L.CheckClaims(); W.advance(3)
+    check(lmClaims() == n0 + 1, "Light of the Full Moon: not for second place")
+    -- None for November: there's no November board.
+    ns.db.monthClaimed = {}
+    T = decStart + 2 * 86400
+    ns.db.monthBoard[DEC - 1] = { [me] = { n = ns.me, c = 99 } }
+    L.CheckClaims(); W.advance(3)
+    check(lmClaims() == n0 + 1, "Light of the Full Moon: none for November")
+
+    -- (put back; the claim made here gone from the ledger)
+    for id, e in pairs(ns.db.ledger) do if e.badge == "lm1" and e.who == me then ns.db.ledger[id] = nil end end
+    GetServerTime, GetGameTime = realGST, nil
+    ns.db.kills[me], ns.db.monthBoard, ns.db.board = keep.kills, keep.mb, keep.board
+    ns.db.monthClaimed, ns.db.placementClaimed = keep.mc, keep.pc
+    W.map = 1440
+    LB.Recount()
+end
+
+-- Wyld Hunt: players near a bounty are noted only once a bounty has been
+-- seen (not every player in a city, each second); from the second it comes
+-- into view, so a high-level player already beside it still fails the kill.
+do
+    local seen, mobs = ns.Hunt.Debug()
+    local logged = {}
+    local realHunt = ns.Ledger.Hunt
+    ns.Ledger.Hunt = function(h) logged[#logged + 1] = h end
+    W.units.player = { guid = "Player-me" }
+    W.units.nameplate1 = { guid = "Player-9", name = "Bigblade Stranger" }   -- (level 60: the stub's)
+    W.advance(3)
+    check(next(seen) == nil, "Wyld Hunt: players not noted with no bounty about")
+    W.unitNames = W.unitNames or {}
+    W.unitNames.nameplate2 = "Vultros"
+    W.units.nameplate2 = { guid = "Creature-462" }
+    W.advance(1)
+    check(mobs["Creature-462"] and seen.Bigblade and seen.Bigblade.level == 60,
+        "Wyld Hunt: the bounty seen, and the player beside it noted the same second")
+    W.fire("PARTY_KILL", "Player-me", "Creature-462")
+    check(#logged == 1 and logged[1].n == 0 and logged[1].note:find("Bigblade (60) near", 1, true),
+        "Wyld Hunt: a level 60 beside the bounty fails the kill: " .. tostring(logged[1] and logged[1].note))
+    W.units.nameplate2, W.unitNames.nameplate2 = nil, nil
+    W.advance(362)                                     -- (5 minutes watching, then a minute to forget)
+    check(next(seen) == nil, "Wyld Hunt: players not noted again 5 minutes after the last bounty")
+    W.units.player, W.units.nameplate1 = nil, nil
+    ns.Ledger.Hunt = realHunt
 end
 
 local errs = {}

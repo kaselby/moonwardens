@@ -1,6 +1,6 @@
 -- Core: namespace, saved settings, events, timers, safe reads, slash command.
 local ADDON, ns = ...
-ns.VERSION = "0.7.3"
+ns.VERSION = "0.7.4"
 _G.Moonwardens = ns -- for /dump and other addons; nothing reads it back
 
 ---------------------------------------------------------------------------
@@ -24,11 +24,14 @@ local readable = ns.readable
 
 -- Call f(...) and return its results only if the call worked and the first
 -- result is readable; otherwise nothing.
+-- (No table: it's called many times a second, and each would be garbage.)
+local function tried(ok, ...)
+    if not ok or not readable((...)) then return end
+    return ...
+end
 function ns.try(f, ...)
     if type(f) ~= "function" then return end
-    local r = { pcall(f, ...) }
-    if not r[1] or not readable(r[2]) then return end
-    return select(2, unpack(r, 1, table.maxn(r)))
+    return tried(pcall(f, ...))
 end
 
 function ns.now() return GetTime() end
@@ -101,6 +104,8 @@ local function applyDefaults(db)
     -- Leaderboard: week -> key -> {n=name, c=count, cls=class}, Tuesday weeks.
     -- (0.6.0-test's Sunday weeks in db.weeks are carried back at login.)
     db.board = db.board or {}
+    -- (and month -> key -> the same: calendar months, realm time)
+    db.monthBoard = db.monthBoard or {}
     db.kills = db.kills or {}   -- my kill log: character key -> list (Leaderboard.lua)
     db.data = db.data or {}     -- research log
     db.schema = 1

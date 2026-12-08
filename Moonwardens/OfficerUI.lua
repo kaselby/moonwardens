@@ -134,12 +134,16 @@ local function currentEntry()
 end
 
 local function iconText(icon, size)
-    local n = type(icon) == "table" and icon[1] or icon
-    -- (the first the game has)
-    if type(icon) == "table" and K.iconExists then
-        for _, x in ipairs(icon) do if K.iconExists("Interface\\Icons\\" .. x) then n = x; break end end
+    local list = type(icon) == "table" and icon or { icon }
+    local p = Badges.IconPath(list[1])
+    -- (the first the game has; an item's own icon is a file id)
+    if K.iconExists then
+        for _, x in ipairs(list) do
+            local q = Badges.IconPath(x)
+            if q and (type(q) == "number" or K.iconExists(q)) then p = q; break end
+        end
     end
-    return n and ("|TInterface\\Icons\\%s:%d:%d|t "):format(n, size or 16, size or 16) or ""
+    return p and ("|T%s:%d:%d|t "):format(p, size or 16, size or 16) or ""
 end
 
 -- A menu entry's tooltip: a title, then lines.
