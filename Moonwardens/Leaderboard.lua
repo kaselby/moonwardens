@@ -7,10 +7,17 @@
 -- so every version shares one board. Sunday weeks (Krylea, 11-15) are on hold
 -- until every kill is logged with its time (Krylea, 11-19: then any rule
 -- change can be recounted exactly). The log is below: db.kills.
--- H|1|week|count            GUILD: my own count this week
+-- H|1|week|count|month|mc   GUILD: my own count this week (and, from 0.7.4,
+--                           this month: older versions read only the week)
 -- HQ|1|week|attempt         GUILD: "send me the board"; one elected member replies
 -- HS|1|week|Name:n,Name:n   WHISPER: the board, in chunks under 255 bytes
+-- HM|1|month|Name:n,...     WHISPER: the month's board, with HS (0.7.4 on)
 -- Counts are each player's own claim; we keep the highest we've seen.
+--
+-- Months (0.7.4): the same kills, by calendar month on the realm's clock
+-- (server time, not the player's): a month starts on its 1st at 12:01am
+-- realm time. Each client counts its own month from its kill log, by the
+-- zones that count now, so kills logged before it updated count too.
 local _, ns = ...
 local LB = {}
 ns.Leaderboard = LB
@@ -35,7 +42,7 @@ local RECENT = 300        -- a member heard from within this counts as "online w
 local lastCounter         -- GetPVPSessionStats() kills last time we read it
 local sendPending = false
 local lastH = -100
-local gotHS = false
+local gotHS, gotHM = false, false
 
 ---------------------------------------------------------------------------
 -- Weeks
@@ -71,22 +78,24 @@ local function weekTable(week)
     return b[week]
 end
 
--- Keep only this week and last week.
+-- Keep only this week and last week (and this month and last month).
 local function prune()
     local w = LB.Week()
     local b = board()
     for k in pairs(b) do
         if type(k) ~= "number" or k < w - 1 or k > w + 1 then b[k] = nil end
     end
+    local m = LB.Month and LB.Month()
+    local mb = ns.db.monthBoard
+    if m and mb then
+        for k in pairs(mb) do
+            if type(k) ~= "number" or k < m - 1 or k > m + 1 then mb[k] = nil end
+        end
+    end
 end
 
--- Record a claim. Returns true if it raised the stored count.
-function LB.Set(week, key, count, name)
-    week, count = tonumber(week), tonumber(count)
-    if not (week and key and count) or count < 0 or count > 100000 then return false end
-    local cur = LB.Week()
-    if week < cur - 1 or week > cur + 1 then return false end
-    local t = weekTable(week)
+-- A claim into board table `t`. Returns true if it raised the stored count.
+local function raise(t, key, count, name)
     local e = t[key]
     local m = ns.Roster and ns.Roster.Get(key)
     if not e then e = { n = (m and m.name) or name or key, c = 0 }; t[key] = e end
@@ -96,8 +105,103 @@ function LB.Set(week, key, count, name)
     return true
 end
 
+-- Record a claim. Returns true if it raised the stored count.
+function LB.Set(week, key, count, name)
+    week, count = tonumber(week), tonumber(count)
+    if not (week and key and count) or count < 0 or count > 100000 then return false end
+    local cur = LB.Week()
+    if week < cur - 1 or week > cur + 1 then return false end
+    return raise(weekTable(week), key, count, name)
+end
+
 function LB.Mine(week)
     local t = board()[week or LB.Week()]
+    local e = t and ns.meKey and t[ns.meKey]
+    return e and e.c or 0
+end
+
+---------------------------------------------------------------------------
+-- Months
+---------------------------------------------------------------------------
+-- Month id: year * 12 + month - 1 (December 2026 = 24323). A month starts
+-- on its 1st at 12:01am on the realm's clock (Krylea, 12-07).
+local ROLL = 60                          -- (12:01am, not midnight)
+LB.FIRST_MONTH = 2026 * 12 + 11          -- December 2026: the first month on the board
+local MONTH_NAMES = { "January", "February", "March", "April", "May", "June", "July",
+    "August", "September", "October", "November", "December" }
+
+local function serverNow() return ns.try(GetServerTime) or time() end
+
+-- The realm clock's offset from UTC, in seconds (whole quarter hours, so
+-- every client on the realm gets the same). The game's realm time where it
+-- has it, else the realm's hour and minute (GetGameTime); neither: UTC.
+function LB.RealmOffset()
+    local now = serverNow()
+    local off
+    local loc = C_DateAndTime and ns.try(C_DateAndTime.GetServerTimeLocal)
+    if type(loc) == "number" then
+        off = loc - now
+    else
+        local h, m = ns.try(GetGameTime)
+        if type(h) ~= "number" or type(m) ~= "number" then return 0 end
+        off = (h * 60 + m) * 60 - now % 86400
+    end
+    off = math.floor(off / 900 + 0.5) * 900
+    if off > 14 * 3600 then off = off - 86400 elseif off < -12 * 3600 then off = off + 86400 end
+    return off
+end
+
+-- Days from 1970-01-01 to a calendar date (no os.time: that's the PC's zone).
+local function days(y, m, d)
+    if m <= 2 then y = y - 1 end
+    local era = math.floor(y / 400)
+    local yoe = y - era * 400
+    local doy = math.floor((153 * ((m + 9) % 12) + 2) / 5) + d - 1
+    return era * 146097 + yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy - 719468
+end
+
+-- The month a moment `t` (server time) falls in. (`off`: the realm offset,
+-- when the caller already has it.)
+function LB.MonthOf(t, off)
+    local d = date("!*t", t + (off or LB.RealmOffset()) - ROLL)
+    return d.year * 12 + d.month - 1
+end
+
+function LB.Month() return LB.MonthOf(serverNow()) end
+
+-- When month `month` begins (server time): its 1st, 12:01am realm time.
+function LB.MonthStart(month, off)
+    local y, m = math.floor(month / 12), month % 12 + 1
+    return days(y, m, 1) * 86400 + ROLL - (off or LB.RealmOffset())
+end
+
+-- "December 2026"
+function LB.MonthName(month)
+    return MONTH_NAMES[month % 12 + 1] .. " " .. math.floor(month / 12)
+end
+
+local function monthBoard()
+    ns.db.monthBoard = ns.db.monthBoard or {}
+    return ns.db.monthBoard
+end
+
+local function monthTable(month)
+    local b = monthBoard()
+    b[month] = b[month] or {}
+    return b[month]
+end
+
+-- Record a month claim (as LB.Set: the highest we've seen).
+function LB.SetMonth(month, key, count, name)
+    month, count = tonumber(month), tonumber(count)
+    if not (month and key and count) or count < 0 or count > 100000 then return false end
+    local cur = LB.Month()
+    if month < cur - 1 or month > cur + 1 then return false end
+    return raise(monthTable(month), key, count, name)
+end
+
+function LB.MineMonth(month)
+    local t = monthBoard()[month or LB.Month()]
     local e = t and ns.meKey and t[ns.meKey]
     return e and e.c or 0
 end
@@ -108,25 +212,33 @@ end
 -- Northern Kalimdor: Ashenvale, Mount Hyjal, the Stonetalon Peak subzone
 -- of Stonetalon Mountains, Teldrassil (with Rut'theran Village),
 -- Darnassus, Darkshore, Felwood, Winterspring or Azshara.
+-- (by map id or zone name; Stonetalon only at its Peak)
+local MAPS = { [ASHENVALE] = true, [HYJAL] = true, [TELDRASSIL] = true, [DARNASSUS] = true,
+    [DARKSHORE] = true, [FELWOOD] = true, [WINTERSPRING] = true, [AZSHARA] = true }
+local ZONES = { ["Ashenvale"] = true, ["Mount Hyjal"] = true, ["Teldrassil"] = true, ["Rut'theran Village"] = true,
+    ["Darnassus"] = true, ["Darkshore"] = true, ["Felwood"] = true, ["Winterspring"] = true, ["Azshara"] = true }
 local function counts()
     local inside, kind = ns.try(IsInInstance)
     if inside == true and kind ~= "none" then return false end
     local map = ns.try(C_Map.GetBestMapForUnit, "player")
     local zone = ns.try(GetZoneText)
-    if map == ASHENVALE or zone == "Ashenvale" then return true end
-    if map == HYJAL or zone == "Mount Hyjal" then return true end
-    if map == TELDRASSIL or zone == "Teldrassil" or zone == "Rut'theran Village" then return true end
-    if map == DARNASSUS or zone == "Darnassus" then return true end
-    if map == DARKSHORE or zone == "Darkshore" then return true end
-    if map == FELWOOD or zone == "Felwood" then return true end
-    if map == WINTERSPRING or zone == "Winterspring" then return true end
-    if map == AZSHARA or zone == "Azshara" then return true end
+    if (map and MAPS[map]) or (zone and ZONES[zone]) then return true end
     if map == STONETALON or zone == "Stonetalon Mountains" then
         return ns.try(GetSubZoneText) == PEAK or ns.try(GetMinimapZoneText) == PEAK
     end
     return false
 end
 LB.Counts = counts
+
+-- Does a kill log entry count, by the zones that count now? (The month's
+-- count: recounted from the log, so a kill logged before a zone was added
+-- counts too.)
+function LB.LogCounts(e)
+    if type(e) ~= "table" or e.i then return false end
+    if (e.m and MAPS[e.m]) or (e.z and ZONES[e.z]) then return true end
+    if e.m == STONETALON or e.z == "Stonetalon Mountains" then return e.sz == PEAK end
+    return false
+end
 
 -- Where kills count, as players read it (the heading's tooltip, /mw hk).
 LB.ZONES = { "Ashenvale", "Darkshore", "Teldrassil (Rut'theran Village too)", "Darnassus", "Felwood",
@@ -139,7 +251,7 @@ local function scheduleH()
     ns.after(wait, function()
         sendPending = false
         lastH = ns.now()
-        ns.Comm.Send({ "H", ns.Comm.PROTO, LB.Week(), LB.Mine() }, "GUILD", nil, "hk")
+        ns.Comm.Send({ "H", ns.Comm.PROTO, LB.Week(), LB.Mine(), LB.Month(), LB.MineMonth() }, "GUILD", nil, "hk")
     end, "hk send")
 end
 
@@ -226,6 +338,7 @@ local function kill(src, guid, attacker)
     local list = src == "p" and fromParty or fromHK
     list[#list + 1] = { at = ns.now(), e = e }
     if e.k then LB.Add(1) end
+    if LB.LogCounts(e) then LB.AddMonth(e.t) end
 end
 
 function LB.PartyKill(attacker, victim)
@@ -272,6 +385,52 @@ function LB.Add(n)
     if ns.UI then ns.UI.Refresh() end
 end
 
+-- My month: counted from my kill log, this month and last, by the zones
+-- that count now. The whole log is read only at login and when the month
+-- turns; a kill in between adds one. (Nothing is sent per kill: the count
+-- rides on the debounced H.)
+local myMonth                     -- { id = month, c = count }
+function LB.Recount()
+    if not ns.meKey then return end
+    local off = LB.RealmOffset()
+    local cur = LB.MonthOf(serverNow(), off)
+    -- (the months' bounds once, then plain comparisons: the log can be long)
+    local from, mid, to = LB.MonthStart(cur - 1, off), LB.MonthStart(cur, off), LB.MonthStart(cur + 1, off)
+    local n, prev = 0, 0
+    for _, e in ipairs(LB.Log()) do
+        local t = e.t
+        if type(t) == "number" and t >= from and t < to and LB.LogCounts(e) then
+            if t >= mid then n = n + 1 else prev = prev + 1 end
+        end
+    end
+    myMonth = { id = cur, c = n }
+    if n > 0 then LB.SetMonth(cur, ns.meKey, n, ns.me) end
+    if prev > 0 then LB.SetMonth(cur - 1, ns.meKey, prev, ns.me) end
+end
+
+-- A kill that counts, just logged at `t`.
+function LB.AddMonth(t)
+    if not ns.meKey then return end
+    if not myMonth or myMonth.id ~= LB.MonthOf(t) then
+        LB.Recount()                  -- (a new month: counted afresh, this kill in it)
+    else
+        myMonth.c = myMonth.c + 1
+        LB.SetMonth(myMonth.id, ns.meKey, myMonth.c, ns.me)
+    end
+    scheduleH()
+    LB.RefreshSoon()
+end
+
+-- Redraw within a second, once however many changes come in (a fight's
+-- kills, a board's chunks). Only while it's open: UI.Refresh draws only
+-- the page that's showing.
+local refreshPending = false
+function LB.RefreshSoon()
+    if refreshPending or not ns.UI then return end
+    refreshPending = true
+    ns.after(1, function() refreshPending = false; ns.UI.Refresh() end, "hk redraw")
+end
+
 ---------------------------------------------------------------------------
 -- Sync
 ---------------------------------------------------------------------------
@@ -295,15 +454,13 @@ function LB.Repliers(exclude)
 end
 
 -- Board for one week as "Name-Surname:n" chunks, each message under 255 bytes.
-function LB.Chunks(week)
-    local t = board()[week]
+local function chunksOf(t, head)
     if not t then return {} end
     local entries = {}
     for key, e in pairs(t) do
         if e.c > 0 then entries[#entries + 1] = (ns.address(e.n) or key) .. ":" .. e.c end
     end
     table.sort(entries)
-    local head = ("HS|%d|%d|"):format(ns.Comm.PROTO, week)
     local chunks, cur = {}, {}
     local len = #head
     for _, s in ipairs(entries) do
@@ -317,10 +474,26 @@ function LB.Chunks(week)
     return chunks
 end
 
+function LB.Chunks(week)
+    return chunksOf(board()[week], ("HS|%d|%d|"):format(ns.Comm.PROTO, week))
+end
+
+-- The same for a month (HM).
+function LB.MonthChunks(month)
+    return chunksOf(monthBoard()[month], ("HM|%d|%d|"):format(ns.Comm.PROTO, month))
+end
+
+-- The weeks, then the months: this one and the last of each.
 local function reply(to, week)
     for _, w in ipairs({ week, week - 1 }) do
         for _, c in ipairs(LB.Chunks(w)) do
             ns.Comm.Send({ "HS", ns.Comm.PROTO, w, table.concat(c, ",") }, "WHISPER", to)
+        end
+    end
+    local month = LB.Month()
+    for _, m in ipairs({ month, month - 1 }) do
+        for _, c in ipairs(LB.MonthChunks(m)) do
+            ns.Comm.Send({ "HM", ns.Comm.PROTO, m, table.concat(c, ",") }, "WHISPER", to)
         end
     end
 end
@@ -330,7 +503,10 @@ local function request(attempt)
 end
 
 ns.Comm.handlers.H = function(f, sender, key)
-    if LB.Set(f[3], key, f[4], sender) and ns.UI then ns.UI.Refresh() end
+    local changed = LB.Set(f[3], key, f[4], sender)
+    -- (0.7.4 on: their month too; older versions send only the week)
+    if f[5] and f[6] and LB.SetMonth(f[5], key, f[6], sender) then changed = true end
+    if changed and ns.UI then ns.UI.Refresh() end
 end
 
 ns.Comm.handlers.HQ = function(f, sender, key)
@@ -352,6 +528,20 @@ ns.Comm.handlers.HS = function(f, sender)
         if key and key ~= ns.meKey and LB.Set(week, key, n, name) then changed = true end
     end
     if changed and ns.UI then ns.UI.Refresh() end
+end
+
+-- A month's board, in chunks (as HS); redrawn once they're in.
+ns.Comm.handlers.HM = function(f, sender)
+    gotHM = true
+    local month = tonumber(f[3])
+    if not month or not f[4] then return end
+    local changed = false
+    for item in f[4]:gmatch("[^,]+") do
+        local name, n = item:match("^(.-):(%d+)$")
+        local key = ns.key(name)
+        if key and key ~= ns.meKey and LB.SetMonth(month, key, n, name) then changed = true end
+    end
+    if changed then LB.RefreshSoon() end
 end
 
 ---------------------------------------------------------------------------
@@ -384,6 +574,12 @@ local ROWS = 18             -- at most; fewer when the page is shorter
 local ROW_H = 20
 local RANK_COLOR = { { 1, 0.82, 0 }, { 0.85, 0.85, 0.9 }, { 0.85, 0.55, 0.3 } }
 
+-- A moment's day on the realm's calendar: "November 24".
+local function realmDay(t)
+    local d = date("!*t", t + LB.RealmOffset())
+    return MONTH_NAMES[d.month] .. " " .. d.day
+end
+
 local function duration(secs)
     local d, h, m = math.floor(secs / 86400), math.floor(secs % 86400 / 3600), math.floor(secs % 3600 / 60)
     if d > 0 then return ("%d day%s %d hour%s"):format(d, d == 1 and "" or "s", h, h == 1 and "" or "s") end
@@ -391,10 +587,35 @@ local function duration(secs)
     return ("%d min"):format(m)
 end
 
+-- The boards the dropdown picks from.
+LB.VIEWS = {
+    { id = "week", text = "This Week" },
+    { id = "lastweek", text = "Last Week" },
+    { id = "month", text = "This Month" },
+    { id = "lastmonth", text = "Last Month" },
+}
+-- Last Month: only once a whole month is behind it (December 2026 is the
+-- first; there's no November board).
+function LB.ViewEnabled(id)
+    if id == "lastmonth" then return LB.Month() - 1 >= LB.FIRST_MONTH end
+    return id == "week" or id == "lastweek" or id == "month"
+end
+function LB.LastMonthNote()
+    return ("Starts in %s, once %s is over."):format(MONTH_NAMES[(LB.FIRST_MONTH + 1) % 12 + 1], LB.MonthName(LB.FIRST_MONTH))
+end
+local function viewText(id)
+    for _, v in ipairs(LB.VIEWS) do if v.id == id then return v.text end end
+    return ""
+end
+
 -- Sorted rows for a week: only guild members (when the roster is known).
-function LB.Rows(week)
+local rowsOf
+function LB.Rows(week) return rowsOf(board()[week]) end
+-- The same for a month.
+function LB.MonthRows(month) return rowsOf(monthBoard()[month]) end
+function rowsOf(t)
     local rows = {}
-    for key, e in pairs(board()[week] or {}) do
+    for key, e in pairs(t or {}) do
         local m = ns.Roster.Get(key)
         if e.c > 0 and (m or not ns.Roster.Loaded()) then
             rows[#rows + 1] = { key = key, name = m and m.name or e.n, c = e.c,
@@ -408,7 +629,7 @@ end
 local function build(f)
     local UI = ns.UI
     LB.page = f
-    f.week = 0 -- 0 = this week, 1 = last week
+    f.view = "week"                       -- (LB.VIEWS)
     -- The heading: where it counts; under it, when it resets. (The Guild
     -- Total: over the Kills column, below.)
     f.sub = UI.Text(f, "small", UI.GREY, "LEFT"); f.sub:SetPoint("TOPLEFT", 0, -4)
@@ -429,15 +650,46 @@ local function build(f)
     f.where = where
     f.reset:SetHeight(14)                 -- (a line's height even when empty: the Guild Total sits on it)
 
-    f.tabs = {}
-    for i, label in ipairs({ "This week", "Last week" }) do
-        local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        b:SetSize(84, 20)
-        b:SetPoint("TOPRIGHT", -(2 - i) * 86, 2)
-        b:SetText(label)
-        b:SetScript("OnClick", function() f.week = i - 1; f.offset = 0; UI.Refresh() end)
-        f.tabs[i] = b
+    -- Which board: a dropdown, top right (four buttons don't fit beside the
+    -- heading). Last Month greyed out until there's a whole month behind it.
+    function f.SetView(id)
+        if not LB.ViewEnabled(id) then return end
+        f.view = id; f.offset = 0
+        UI.Refresh()
     end
+    f.menu = function(_, root)
+        for _, v in ipairs(LB.VIEWS) do
+            local r = root:CreateRadio(v.text, function(id) return f.view == id end, f.SetView, v.id)
+            if r and not LB.ViewEnabled(v.id) then
+                pcall(r.SetEnabled, r, false)
+                pcall(r.SetTooltip, r, function(tip)
+                    tip:AddLine(v.text, 1, 1, 1)
+                    tip:AddLine(LB.LastMonthNote(), 1, 0.82, 0, true)
+                end)
+            end
+        end
+    end
+    local okDD, dd = pcall(CreateFrame, "DropdownButton", nil, f, "WowStyle1DropdownTemplate")
+    if okDD and dd and dd.SetupMenu then
+        dd:SetWidth(130)
+        dd:SetPoint("TOPRIGHT", 0, 4)
+        dd:SetupMenu(f.menu)
+    else
+        -- (no dropdown in this client: one button, stepping through the views)
+        dd = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        dd:SetSize(110, 20)
+        dd:SetPoint("TOPRIGHT", 0, 2)
+        dd:SetScript("OnClick", function()
+            local at = 1
+            for i, v in ipairs(LB.VIEWS) do if v.id == f.view then at = i end end
+            for step = 1, #LB.VIEWS do
+                local v = LB.VIEWS[(at - 1 + step) % #LB.VIEWS + 1]
+                if LB.ViewEnabled(v.id) then f.SetView(v.id); return end
+            end
+        end)
+        dd.plain = true
+    end
+    f.viewMenu = dd
 
     local y = -40                         -- (under the heading's two lines)
     local function col(text, x, w, justify)
@@ -536,29 +788,44 @@ end
 
 local function refresh(f)
     prune()
+    if not LB.ViewEnabled(f.view) then f.view = "week" end
+    local monthly = f.view == "month" or f.view == "lastmonth"
+    local live = f.view == "week" or f.view == "month"       -- (not final standings)
     local cur = LB.Week()
-    local week = cur - f.week
-    local rows = LB.Rows(week)
+    local curMonth = LB.Month()
+    local rows
+    if f.view == "week" then rows = LB.Rows(cur)
+    elseif f.view == "lastweek" then rows = LB.Rows(cur - 1)
+    elseif f.view == "month" then rows = LB.MonthRows(curMonth)
+    else rows = LB.MonthRows(curMonth - 1) end
     f.count = #rows
     f.offset = math.max(0, math.min(f.offset or 0, #rows - #f.rows))
     syncScrollBar(f)
-    for i, b in ipairs(f.tabs) do
-        if i - 1 == f.week then b:LockHighlight() else b:UnlockHighlight() end
+    local dd = f.viewMenu
+    if dd then
+        if dd.plain then dd:SetText(viewText(f.view))
+        else
+            if dd.GenerateMenu then pcall(dd.GenerateMenu, dd) end
+            if dd.OverrideText then pcall(dd.OverrideText, dd, viewText(f.view)) end
+        end
     end
     local total = 0
     for _, r in ipairs(rows) do total = total + r.c end
-    local resetAt = LB.NextReset()
-    local left = resetAt - (ns.try(GetServerTime) or time())
+    local now = ns.try(GetServerTime) or time()
     f.total:SetText(("Guild Total |cffffd100%s|r"):format(total))
     local tw = ns.try(f.total.GetStringWidth, f.total) or 0
     f.total:ClearAllPoints()
     f.total:SetPoint("LEFT", f.reset, "LEFT", math.floor(f.killsMid - tw / 2 + 0.5), 0)
-    if f.week == 0 then
-        f.sub:SetText("Horde kills in Northern Kalimdor  |cff808080(hover for the zones)|r")
-        f.reset:SetText(("Resets Tuesday  -  %s left"):format(duration(left)))
+    f.sub:SetText("Horde kills in Northern Kalimdor  |cff808080(hover for the zones)|r")
+    if f.view == "week" then
+        f.reset:SetText(("Resets Tuesday  -  %s left"):format(duration(LB.NextReset() - now)))
+    elseif f.view == "month" then
+        f.reset:SetText(("%s standings, Resets %s 1 (12:01am server time)  -  %s left"):format(LB.MonthName(curMonth),
+            MONTH_NAMES[(curMonth + 1) % 12 + 1], duration(LB.MonthStart(curMonth + 1) - now)))
+    elseif f.view == "lastmonth" then
+        f.reset:SetText(LB.MonthName(curMonth - 1) .. " final standings")
     else
-        f.sub:SetText("Final standings")
-        f.reset:SetText("")
+        f.reset:SetText(("Last week's final standings, %s - %s"):format(realmDay(LB.WeekStart(cur - 1)), realmDay(LB.WeekStart(cur))))
     end
     for i, r in ipairs(f.rows) do
         local e = rows[i + f.offset]
@@ -584,22 +851,24 @@ local function refresh(f)
         end
     end
     if #rows == 0 then
-        f.empty:SetText(f.week == 0 and "No kills yet this week.\nGo find some Horde."
-            or "Nothing recorded for last week.")
+        local unit = monthly and "month" or "week"
+        f.empty:SetText(live and ("No kills yet this %s.\nGo find some Horde."):format(unit)
+            or ("Nothing recorded for last %s."):format(unit))
         f.empty:Show()
     else
         f.empty:Hide()
     end
     local foot = "Counts Horde killed by you or your group in Northern Kalimdor."
-    if f.week == 0 then
-        local last = LB.Rows(cur - 1)[1]
-        if last then
-            -- (their name and colour as in the rows: the RP ones when on, else class)
-            local cr, cg, cb = ns.RP.Color(last.key)
-            if not cr then cr, cg, cb = ns.classColor(last.cls) end
-            foot = foot .. ("\nLast week's winner: |cff%02x%02x%02x%s|r (%d)"):format(
-                cr * 255, cg * 255, cb * 255, ns.RP.Name(last.key) or last.name, last.c)
-        end
+    -- (this week or month: the last one's winner; no November board to name one from)
+    local last
+    if f.view == "week" then last = LB.Rows(cur - 1)[1]
+    elseif f.view == "month" and LB.ViewEnabled("lastmonth") then last = LB.MonthRows(curMonth - 1)[1] end
+    if last then
+        -- (their name and colour as in the rows: the RP ones when on, else class)
+        local cr, cg, cb = ns.RP.Color(last.key)
+        if not cr then cr, cg, cb = ns.classColor(last.cls) end
+        foot = foot .. ("\nLast %s's winner: |cff%02x%02x%02x%s|r (%d)"):format(monthly and "month" or "week",
+            cr * 255, cg * 255, cb * 255, ns.RP.Name(last.key) or last.name, last.c)
     end
     f.foot:SetText(foot)
 end
@@ -615,20 +884,22 @@ ns.UI.AddPage(5, "Leaderboard", build, refresh,
 ns.onLogin(function()
     LB.CarryBack()
     prune()
+    LB.Recount() -- my month, this one and last, from the kill log
     LB.Read() -- sets the baseline; kills from before login don't count
     ns:On("PLAYER_PVP_KILLS_CHANGED", LB.Read)
     ns:On("PARTY_KILL", LB.PartyKill)
     ns.every(5, LB.Read, "hk poll")
     -- Announce and ask once the roster and some P messages are in.
     ns.after(15, function()
-        if LB.Mine() > 0 then scheduleH() end
+        if LB.Mine() > 0 or LB.MineMonth() > 0 then scheduleH() end
         request(1)
-        ns.after(20, function() if not gotHS then request(2) end end, "hk retry")
+        -- (asked again when no board came: or no month's, from an older version)
+        ns.after(20, function() if not (gotHS and gotHM) then request(2) end end, "hk retry")
     end, "hk login")
 end, "leaderboard")
 
-ns.slash.hk = { help = "my Horde kills this week (Northern Kalimdor)", fn = function()
-    ns.print(("%d Horde kills this week (%d last week)."):format(LB.Mine(), LB.Mine(LB.Week() - 1)))
+ns.slash.hk = { help = "my Horde kills this week and month (Northern Kalimdor)", fn = function()
+    ns.print(("%d Horde kills this week (%d last week), %d this month."):format(LB.Mine(), LB.Mine(LB.Week() - 1), LB.MineMonth()))
     ns.print("Counts in " .. table.concat(LB.ZONES, ", ") .. ".")
 end }
 

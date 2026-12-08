@@ -221,8 +221,11 @@ function Ledger.Request(badgeId, when)
     local t = now()
     if when > t + 300 then return nil, "That time hasn't happened yet." end
     if when < t - REPORT_BACK then return nil, "Patrols can be reported up to a week after." end
-    for _, e in ipairs(Ledger.Events(ns.meKey)) do
-        if e.kind == "request" and e.value and math.abs(e.value - when) < REPORT_NEAR then
+    -- (a patrol only: a rank's request isn't one, and doesn't block one -
+    -- a Sentinel's, then a Huntress's soon after, both go in)
+    local function patrol(x) return x and not x.autoRequest end
+    for _, e in ipairs(patrol(b) and Ledger.Events(ns.meKey) or {}) do
+        if e.kind == "request" and e.value and math.abs(e.value - when) < REPORT_NEAR and patrol(ns.Badges.Get(e.badge)) then
             local d = Ledger.DecisionOf(e.id)
             if not (d and d.kind == "deny") then return nil, "You already reported a patrol around then." end
         end
@@ -301,6 +304,36 @@ local function claim(badgeId, times, week, value)
     publish(e)
 end
 
+-- Last month's board (Light of the Full Moon): my place on it, once a few
+-- hours have passed since the month turned (late counts come in). One claim per
+-- month; nothing for months before the first counted (December 2026).
+-- The claim's week: the one the month ended in.
+local MONTH_WAIT = 3 * 3600 -- claimable from 3:01am server time on the 1st
+local function claimMonth()
+    local LB = ns.Leaderboard
+    if not (LB and LB.MonthRows and LB.MonthStart and LB.FIRST_MONTH) then return end
+    local month = LB.Month() - 1
+    if month < LB.FIRST_MONTH then return end
+    local ended = LB.MonthStart(month + 1)
+    if now() < ended + MONTH_WAIT then return end
+    ns.db.monthClaimed = ns.db.monthClaimed or {}
+    if ns.db.monthClaimed[month] then return end
+    local rows = LB.MonthRows(month)
+    if #rows == 0 then return end
+    local place, prev, mine = 0, nil, nil
+    for i, row in ipairs(rows) do
+        if row.c ~= prev then place, prev = i, row.c end      -- (ties share the place)
+        if row.key == ns.meKey then mine = { place = place, c = row.c }; break end
+    end
+    ns.db.monthClaimed[month] = true
+    if not mine then return end
+    for _, b in ipairs(ns.Badges.LIST) do
+        if b.kind == "placement" and b.monthly and b.place == mine.place then
+            claim(b.id, 1, LB.WeekOf(ended - 1), mine.c)
+        end
+    end
+end
+
 -- Compare what I've earned with what I've claimed; claim what's new.
 function Ledger.CheckClaims()
     if not (ns.meKey and ns.db and ns.Badges) then return end
@@ -345,6 +378,7 @@ function Ledger.CheckClaims()
             ns.db.rankRequested[b.id] = true
         end
     end
+    claimMonth()
     -- Last week's board: my place on it, once a day has passed since the
     -- reset (late counts come in). One claim per week.
     local LB = ns.Leaderboard
@@ -365,7 +399,7 @@ function Ledger.CheckClaims()
     ns.db.placementClaimed[week] = true
     if not mine then return end
     for _, b in ipairs(ns.Badges.LIST) do
-        if b.kind == "placement" and b.place == mine.place then claim(b.id, 1, week, mine.c) end
+        if b.kind == "placement" and not b.monthly and b.place == mine.place then claim(b.id, 1, week, mine.c) end
     end
 end
 

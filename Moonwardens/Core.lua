@@ -101,6 +101,8 @@ local function applyDefaults(db)
     -- Leaderboard: week -> key -> {n=name, c=count, cls=class}, Tuesday weeks.
     -- (0.6.0-test's Sunday weeks in db.weeks are carried back at login.)
     db.board = db.board or {}
+    -- (and month -> key -> the same: calendar months, realm time)
+    db.monthBoard = db.monthBoard or {}
     db.kills = db.kills or {}   -- my kill log: character key -> list (Leaderboard.lua)
     db.data = db.data or {}     -- research log
     db.schema = 1

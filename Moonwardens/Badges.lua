@@ -104,6 +104,18 @@ Badges.BOUNTIES = {
 }
 Badges.BOUNTY = Badges.BOUNTIES[#Badges.BOUNTIES]
 
+-- A badge icon's texture, from a name in its `icon` list: an icon file's
+-- path, or for "item:<id>" the game's own icon for that item (a file id;
+-- nil while the game doesn't know it - the list's next is used).
+function Badges.IconPath(n)
+    local id = type(n) == "string" and tonumber(n:match("^item:(%d+)$"))
+    if not id then return type(n) == "string" and ("Interface\\Icons\\" .. n) or nil end
+    local get = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
+    local icon = ns.try(get, id)
+    if (type(icon) ~= "number" and type(icon) ~= "string") or icon == 134400 then return nil end   -- (134400: the "?")
+    return icon
+end
+
 local COIN = {
     copper = "Interface\\MoneyFrame\\UI-CopperIcon",
     silver = "Interface\\MoneyFrame\\UI-SilverIcon",
@@ -276,6 +288,17 @@ for _, t in ipairs({ { "copper", 3, 10 }, { "silver", 2, 15 }, { "gold", 1, 25 }
         desc = ("Place %s on the weekly Horde kills leaderboard."):format(({ "first", "second", "third" })[t[2]]),
     }
 end
+-- Light of the Full Moon: first on a month's final Horde kills board (ties
+-- share it), claimed as Chosen of Elune is: by the winner's own client, a
+-- day after the month turns (Ledger.CheckClaims). December 2026 is the
+-- first month. The winner's prize is a Mooncloth Bag: its icon ("item:":
+-- the game's own for that item).
+Badges.LIST[#Badges.LIST + 1] = {
+    id = "lm1", cat = "kalimdor", kind = "placement", monthly = true, place = 1, points = 100, goal = 1,
+    lead = true,
+    name = "Light of the Full Moon", icon = { "item:14155", "INV_Misc_Bag_10_Blue", "INV_Misc_Bag_10", "Spell_Nature_MoonGlow" },
+    desc = "Place first on the monthly Horde kills leaderboard.",
+}
 -- The Wyld Hunt. Kinds: "granted" (only ever granted, by those its
 -- `grantedBy` names, officers always; `stack`: each grant counts again) and
 -- "rank" (comes with holding a guild rank).
@@ -418,6 +441,14 @@ end
 Badges.LIST[#Badges.LIST + 1] = { id = "lt4", cat = "kalimdor", kind = "lifetime", tier = "moonstone", goal = 50000, points = 500,
     name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
     desc = "Kill or assist in killing 50,000 Horde in Northern Kalimdor." }
+
+-- Sentinel: as Vengeance Abides is to Huntress (the Wyld Hunt's "hr").
+-- Holding the rank of Sentinel itself (not one above it - Badges.HasRank)
+-- files a request (autoRequest), once; an officer approves it in
+-- Approvals before it counts.
+Badges.LIST[#Badges.LIST + 1] = { id = "sr", cat = "kalimdor", kind = "granted", rank = "Sentinel", autoRequest = "rank", points = 100, noInfo = true,
+    name = "Sentinel", icon = { "inv_glaive_1h_warfrontsnightelf_d_01", "Ability_Warrior_DefensiveStance" },
+    desc = "Earn the rank of Sentinel." }
 
 ---------------------------------------------------------------------------
 -- TIER TRACKS: one card for all the tiers of a badge
