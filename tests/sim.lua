@@ -1987,6 +1987,23 @@ do
     W.advance(1, 0.5)
 end
 
+-- Patrol badges count from the record
+do
+    local P, B = ns.Patrols, ns.Badges
+    local mine = P.BadgeCounts(ns.meKey)
+    local total = mine and mine.total or 0
+    check(total >= 2, "patrol badges: my half hours counted (" .. total .. ")")
+    local r = B.Mine()
+    check(r.badges.pt1.value == math.min(total, 5), "patrol badges: lifetime progress is my half hours (" .. tostring(r.badges.pt1.value) .. ")")
+    check(not B.CategorySoon("patrols"), "patrol badges: the category's on")
+    local ok = ns.Ledger.Request("pt1", GetServerTime() - 600)
+    check(not ok, "patrol badges: no more reporting a patrol")
+    -- Thalanor's, heard: on his badges too (a struck one not).
+    local rt = B.Of("thalanor oakheart")
+    local his = P.BadgeCounts("thalanor oakheart")
+    check(rt.badges.pt1.value >= (his and his.total or 0), "patrol badges: a guildie's from the record too")
+end
+
 local errs = {}
 for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))

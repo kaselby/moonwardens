@@ -1272,6 +1272,21 @@ ns.onLogin(function()
     if ns.db.patrolTracker == nil then ns.db.patrolTracker = true end
     if ns.db.patrolAutoJoin == nil then ns.db.patrolAutoJoin = true end
     ns.listen("PATROLS", PUI.Refresh)
+    -- Patrol badges count from the record: whose changed, redrawn (batched:
+    -- a catch-up brings hundreds of events).
+    local changed, batch = {}, false
+    ns.listen("PATROLS", function(e)
+        if e and e.who then changed[e.who] = true end
+        if batch then return end
+        batch = true
+        ns.after(2, function()
+            batch = false
+            local keys = changed
+            changed = {}
+            for key in pairs(keys) do ns.fire("BADGES", key) end
+            if ns.BadgesUI and ns.BadgesUI.Refresh then ns.BadgesUI.Refresh() end
+        end, "patrol badges")
+    end)
     ns.listen("PATROL_WHERE", PUI.Refresh)
     ns.listen("ROSTER", PUI.Refresh)
     ns.listen("RP", PUI.Refresh)

@@ -81,11 +81,13 @@ function Patrols.WeekOf(d) return d - (d + 3) % 7 end
 ---------------------------------------------------------------------------
 -- The record
 ---------------------------------------------------------------------------
+local badgeCache             -- (Patrols.BadgeCounts, until the record changes)
 local function add(e)
     if type(e) ~= "table" or not e.id then return false end
     local s = store()
     if s[e.id] then return false end
     s[e.id] = e
+    badgeCache = nil
     ns.fire("PATROLS", e)
     return true
 end
@@ -224,6 +226,33 @@ function Patrols.Counts(from, to)
         out[who] = n
     end
     return out
+end
+
+-- For the patrol badges (Badges.Compute): a half hour that counts is a
+-- patrol. Everyone's, worked out once until the record changes:
+-- key -> { total, weeks = { [leaderboard week] = n }, lastAt }. (Badge
+-- weeks are the badges' own, the leaderboard's: Tuesday resets.)
+function Patrols.BadgeCounts(key)
+    if not badgeCache then
+        badgeCache = {}
+        local off = offset()
+        local weekOf = ns.Leaderboard and ns.Leaderboard.WeekOf
+        for who, set in pairs(Patrols.Credited()) do
+            local c = { total = 0, weeks = {}, lastAt = nil }
+            for b in pairs(set) do
+                local at = Patrols.BlockStart(b, off)
+                c.total = c.total + 1
+                if weekOf then
+                    local w = weekOf(at)
+                    c.weeks[w] = (c.weeks[w] or 0) + 1
+                end
+                local fin = at + Patrols.BLOCK
+                if not c.lastAt or fin > c.lastAt then c.lastAt = fin end
+            end
+            badgeCache[who] = c
+        end
+    end
+    return badgeCache[key]
 end
 
 -- The week (Monday's day number) a moment's in, and its bounds.
