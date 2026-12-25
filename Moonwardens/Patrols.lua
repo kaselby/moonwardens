@@ -730,7 +730,7 @@ ns.onLogin(function()
     ns.after(22, Patrols.AskCatchUp, "patrol catch-up")
 end, "patrols")
 
-ns.slash.patrol = { help = "open the Patrols tab (start | end | status)", fn = function(rest)
+ns.slash.patrol = { help = "open the Patrols tab (start | end | status | mode | sightings)", fn = function(rest)
     local arg = (rest or ""):lower():match("%S+") or ""
     if arg == "start" then
         local s, why = Patrols.Start()
@@ -738,6 +738,13 @@ ns.slash.patrol = { help = "open the Patrols tab (start | end | status)", fn = f
     elseif arg == "end" then
         local ok, why = Patrols.End()
         ns.print(ok and "patrol ended." or why)
+    elseif arg == "mode" and ns.PatrolMode then
+        ns.PatrolMode.Set(not ns.PatrolMode.On())
+        ns.print("patrol mode is " .. (ns.PatrolMode.On() and "on: open the Ashenvale map." or "off."))
+    elseif arg == "sightings" and ns.PatrolMode then
+        local st = ns.PatrolMode.Stats()
+        ns.print(("sightings: %d seen by me, %d messages sent, %d received, %d kept."):format(
+            st.seen, st.sent, st.recv, #ns.PatrolMode.Recent()))
     elseif arg == "status" then
         local n, paused = Patrols.Elapsed()
         if mine() then ns.print(("on patrol, %d min out%s."):format(math.floor(n / 60), paused and " (paused)" or ""))

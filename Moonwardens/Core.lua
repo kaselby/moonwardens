@@ -1,6 +1,6 @@
 -- Core: namespace, saved settings, events, timers, safe reads, slash command.
 local ADDON, ns = ...
-ns.VERSION = "0.8.0-test"
+ns.VERSION = "0.8.1-test"
 _G.Moonwardens = ns -- for /dump and other addons; nothing reads it back
 
 ---------------------------------------------------------------------------
@@ -94,6 +94,7 @@ ns.DEFAULTS = {
     layerPlates = true,  -- show nameplates for a moment to read the layer (Layer.lua)
     rpColors = false, rpNames = false, -- totalRP3 profiles on the dots (RP.lua)
     patrolTracker = true, patrolAutoJoin = true,   -- (PatrolsUI.lua)
+    patrolMode = false, shareSightings = true,     -- (PatrolMode.lua)
     dataCollection = true, minimapAngle = 200, mapKill = false,
 }
 

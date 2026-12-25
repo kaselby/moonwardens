@@ -714,6 +714,7 @@ function MapWorld.Refresh()
     for key, d in pairs(dotOf) do
         if not drawn[key] then d:Hide(); d.g = nil end
     end
+    if ns.PatrolMode then ns.PatrolMode.DrawWorld(root, map, L.w, L.h) end
     updatePanel(map, onMap)
     if ns.CompatOpenMap then ns.CompatOpenMap.Apply() end
 end
@@ -724,6 +725,7 @@ end
 placeDots = function(w, h)
     if not (w and w > 0 and h and h > 0) then return end
     L.w, L.h = w, h
+    if ns.PatrolMode then ns.PatrolMode.PlaceWorld(w, h) end
     for i = 1, used do
         local d = dots[i]
         if d.fx then
@@ -763,6 +765,7 @@ end
 MapWorld.Halos = function() return halos end   -- (tests)
 
 local function hideAll()
+    if ns.PatrolMode then ns.PatrolMode.HideWorld(); ns.PatrolMode.UpdateButton(false) end
     for _, h in ipairs(halos) do h:Hide() end
     for _, d in pairs(dotOf) do d:Hide(); d.g = nil end
     for i = 1, used do dots[i] = nil end
@@ -784,7 +787,10 @@ local function onUpdate(_, elapsed)
     end
     local map = readShownMap()
     local dirty = false
-    if map ~= shownMap then shownMap = map; dirty = true end
+    if map ~= shownMap then
+        shownMap = map; dirty = true
+        if ns.PatrolMode then ns.PatrolMode.UpdateButton(map or false) end
+    end
     -- Pan and zoom are followed by anchors (see cacheCanvas); this only
     -- catches a size change OnSizeChanged missed.
     local ok, resized = pcall(syncRoot)
@@ -808,10 +814,12 @@ end
 ---------------------------------------------------------------------------
 local joined                 -- { owner, key }: our lines are in GameTooltip now
 
--- Is `f` a frame on the world map (a pin), other than our own viewport?
+-- Is `f` a frame on the world map (a pin), other than ours (the viewport
+-- and everything in it: patrol mode's markers own their tooltip)?
 local function onWorldMap(f)
     local depth = 0
     while f and depth < 40 do
+        if f == viewport then return false end
         if f == WorldMapFrame then return true end
         local ok, p = pcall(f.GetParent, f)
         if not ok then return false end
@@ -862,6 +870,7 @@ function MapWorld.Hover()
         end
     end
     if owner then
+        if ns.PatrolMode then ns.PatrolMode.WorldHover(false) end
         ns.HideDotTooltip(tip)            -- (never two boxes)
         if #hits == 0 then return end
         ns.SortHits(hits)
@@ -874,6 +883,12 @@ function MapWorld.Hover()
         joined = { owner = owner, key = key }
         return
     end
+    -- No guildie under the cursor: patrol mode's hotspots, quests, sightings.
+    if #hits == 0 and ns.PatrolMode and ns.PatrolMode.WorldHover(viewport:IsMouseOver()) then
+        ns.HideDotTooltip(tip)
+        return
+    end
+    if ns.PatrolMode then ns.PatrolMode.WorldHover(false) end
     ns.ShowDotTooltip(viewport, hits, tip)
 end
 
@@ -893,6 +908,13 @@ local function onShow()
         placePanel()
     end
     shownMap = readShownMap()
+    if ns.PatrolMode then
+        local sc = WorldMapFrame.ScrollContainer
+        local b = ns.PatrolMode.BuildButton(sc)
+        b:SetFrameStrata(sc:GetFrameStrata())
+        b:SetFrameLevel(sc:GetFrameLevel() + 150)
+        ns.PatrolMode.UpdateButton(shownMap or false)
+    end
     acc = 1   -- draw on the first frame
     driver:Show()
 end

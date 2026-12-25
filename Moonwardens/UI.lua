@@ -8,7 +8,7 @@ local _, ns = ...
 local UI = {}
 ns.UI = UI
 
-local WIDTH, HEIGHT = 560, 540   -- (tall enough for every setting)
+local WIDTH, HEIGHT = 560, 590   -- (tall enough for every setting)
 local win
 local pages = {}   -- index -> { label, build, refresh, guild, frame }
 UI.pages = pages
@@ -190,6 +190,9 @@ UI.SETTINGS = {
     { "Patrols" },
     { "patrolTracker", "Show the patrol tracker by the minimap" },
     { "patrolAutoJoin", "Join the patrol group automatically when I start a patrol" },
+    { "patrolMode", "Patrol mode: hotspots, Horde quests and sightings on the Ashenvale map",
+        function() if ns.PatrolMode then ns.PatrolMode.Set(ns.db.patrolMode) end end },
+    { "shareSightings", "Share the Horde players I see in Ashenvale with the guild" },
     { "Map" },
     { "worldDots", "Show guildies on the world map" },
     -- (layers off for now, ns.LAYERS: their two settings hidden)

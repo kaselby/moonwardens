@@ -2,7 +2,7 @@
 ## Title: Moonwardens
 ## Notes: Guild map, alerts, stats and leaderboard for the Moonwardens. Type /mw.
 ## Author: Krylea
-## Version: 0.8.0-test
+## Version: 0.8.1-test
 ## IconTexture: Interface\Icons\Spell_Nature_MoonGlow
 ## X-License: All Rights Reserved
 ## SavedVariables: MoonwardensDB
@@ -25,6 +25,8 @@ Leaderboard.lua
 Badges.lua
 Ledger.lua
 Patrols.lua
+HotspotData.lua
+PatrolMode.lua
 Hunt.lua
 Captures.lua
 Leaders.lua

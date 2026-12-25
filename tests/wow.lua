@@ -46,6 +46,9 @@ function Widget:UnregisterEvent(e) end
 function Widget:CreateTexture() return W.new("Texture") end
 function Widget:CreateFontString() return W.new("FontString") end
 function Widget:CreateMaskTexture() return W.new("MaskTexture") end
+function Widget:CreateLine() return W.new("Line") end
+function Widget:SetStartPoint(p, rel, x, y) self._start = { x, y } end
+function Widget:SetEndPoint(p, rel, x, y) self._end = { x, y } end
 function Widget:GetWidth() return self._w or 100 end
 function Widget:GetHeight() return self._h or 100 end
 function Widget:GetSize() return self._w or 100, self._h or 100 end
@@ -237,7 +240,12 @@ W.combat = false
 function UnitAffectingCombat() return W.combat end
 function UnitIsDeadOrGhost() return false end
 function UnitIsDead(u) return W.units[u] ~= nil and W.units[u].dead == true end
-function UnitLevel() return 60 end
+-- Enemy and other players for sightings: W.players[token] = { faction, class, level }
+-- (names in W.unitNames).
+W.players = {}
+function UnitLevel(u) local p = W.players[u]; if p then return p.level end return 60 end
+function UnitFactionGroup(u) if u == "player" then return "Alliance" end local p = W.players[u]; return p and p.faction end
+function UnitClass(u) local p = W.players[u]; if p then return p.class, p.class end return "Druid", "DRUID" end
 function GetGuildInfo() return "Moonwardens", "Warden-General", 0 end
 function IsIndoors() return false end
 W.radius = 233.33
@@ -292,7 +300,7 @@ function UnitName(u)
     return oldUnitName(u)
 end
 -- Players for the "seen in the world" check: W.units[token].name = "First Last"
-function UnitIsPlayer(u) return W.units[u] ~= nil and W.units[u].name ~= nil end
+function UnitIsPlayer(u) return (W.units[u] ~= nil and W.units[u].name ~= nil) or W.players[u] ~= nil end
 function InviteUnit(name) table.insert(W.invites, name) end
 W.leader = false
 function UnitIsGroupLeader(u) return u == "player" and W.leader end

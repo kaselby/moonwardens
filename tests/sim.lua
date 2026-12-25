@@ -739,17 +739,17 @@ check(Ver.Newer("0.6.0", "0.6.0-test") and not Ver.Newer("0.6.0-test", "0.6.0"),
 check(Ver.Newer("0.10.0", "0.9.9") and Ver.Newer("0.6.1-test", "0.6.0") and not Ver.Newer("0.6.0", "0.6.0"), "version order")
 check(countSent("V") >= 1 and lastSent("V").m == "V|1|" .. ns.VERSION, "my version said after login")
 local before = #W.prints
-recv("V|1|0.8.0", "Thalanor-Oakheart")
-check(#W.prints == before and Ver.Newest() == nil, "one non-officer saying 0.8.0 is not enough")
+recv("V|1|0.9.0", "Thalanor-Oakheart")
+check(#W.prints == before and Ver.Newest() == nil, "one non-officer saying 0.9.0 is not enough")
 recv("V|1|9.9.9-test", "Caelith-Shade"); recv("V|1|9.9.9-test", "Thalanor-Oakheart")
 check(Ver.Newest() == nil, "test builds never prompt an update")
-recv("V|1|0.8.0", "Caelith-Shade")
-check(Ver.Newest() == "0.8.0" and W.prints[#W.prints]:find("0.8.0 is out", 1, true), "two guildies: update reminder")
-recv("V|1|0.8.1", "Thalanor-Oakheart"); recv("V|1|0.8.1", "Caelith-Shade")
-check(#W.prints == before + 1 and Ver.Newest() == "0.8.1", "said once per session; tooltip follows the newest")
+recv("V|1|0.9.0", "Caelith-Shade")
+check(Ver.Newest() == "0.9.0" and W.prints[#W.prints]:find("0.9.0 is out", 1, true), "two guildies: update reminder")
+recv("V|1|0.9.1", "Thalanor-Oakheart"); recv("V|1|0.9.1", "Caelith-Shade")
+check(#W.prints == before + 1 and Ver.Newest() == "0.9.1", "said once per session; tooltip follows the newest")
 local mt = { lines = {}, AddLine = function(self, l) self.lines[#self.lines + 1] = l end }
 ns.UI.MinimapTooltip(mt)
-check(table.concat(mt.lines, "\n"):find("Update available: 0.8.1", 1, true), "minimap tooltip shows the update")
+check(table.concat(mt.lines, "\n"):find("Update available: 0.9.1", 1, true), "minimap tooltip shows the update")
 -- Someone behind me logs in: I answer once (unless someone else does)
 W.advance(301)
 local nV = countSent("V")
@@ -2002,6 +2002,152 @@ do
     local rt = B.Of("thalanor oakheart")
     local his = P.BadgeCounts("thalanor oakheart")
     check(rt.badges.pt1.value >= (his and his.total or 0), "patrol badges: a guildie's from the record too")
+end
+
+-- Patrol mode: sightings, hotspots, quests, the world map
+do
+    local PM = ns.PatrolMode
+    local HD = ns.HotspotData
+    W.map, W.subzone, W.instance, W.pos = 1440, "", false, { 0.61, 0.50 }   -- at Raynewood Retreat
+    check(ns.db.patrolMode == false and ns.db.shareSightings == true, "patrol mode off, sharing on by default")
+    W.unitNames = W.unitNames or {}
+    W.unitNames.nameplate7 = "Grukk"; W.players.nameplate7 = { faction = "Horde", class = "WARRIOR", level = 30 }
+    W.unitNames.nameplate8 = "Elwyn"; W.players.nameplate8 = { faction = "Alliance", class = "MAGE", level = 40 }
+    local nS = countSent("S")
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate7")
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate8")
+    local seenT = PM.Debug()
+    check(seenT["grukk"] and seenT["grukk"].cls == "WARRIOR" and seenT["grukk"].level == 30 and not seenT["elwyn"],
+        "sightings: Horde nameplate recorded, Alliance not")
+    W.advance(3)
+    check(countSent("S") == nS + 1 and lastSent("S").m:find("|1440|0.6100|0.5000|Grukk:WARRIOR:30", 1, true),
+        "sightings: sent: " .. tostring(lastSent("S") and lastSent("S").m))
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate7"); W.advance(3)
+    check(countSent("S") == nS + 1, "sightings: same player not sent again within a minute")
+    W.map = 1439
+    W.unitNames.nameplate9 = "Zug"; W.players.nameplate9 = { faction = "Horde", class = "ROGUE", level = 25 }
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate9"); W.advance(3)
+    check(not PM.Debug()["zug"], "sightings: not recorded outside Ashenvale")
+    W.map = 1440
+    recv("S|1|1440|0.2670|0.3670|Mok-Ironhide:SHAMAN:28,Bad", "Thalanor-Oakheart")
+    local mok = PM.Debug()["mok ironhide"]
+    check(mok and mok.by == "thalanor oakheart" and mok.cls == "SHAMAN" and mok.name == "Mok Ironhide", "sightings: a guildie's stored")
+    recv("S|1|1440|0.5|0.5|Sanalune-Silverwind:DRUID:60,Caelith-Shade:ROGUE:33", "Thalanor-Oakheart")
+    check(not PM.Debug()["caelith shade"] and not PM.Debug()["sanalune silverwind"], "sightings: guildies never stored")
+    W.unitNames.nameplate5 = "Mok Ironhide"; W.players.nameplate5 = { faction = "Horde", class = "SHAMAN", level = 28 }
+    nS = countSent("S")
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate5"); W.advance(3)
+    check(countSent("S") == nS, "sightings: just reported by a guildie, not sent again")
+    check(PM.Debug()["mok ironhide"].by == ns.meKey, "sightings: my newer one replaces the guildie's")
+    recv("S|1|1440|0.2670|0.3670|Mok-Ironhide:SHAMAN:28", "Thalanor-Oakheart")   -- (back near Maestra's Post)
+    for i = 1, 20 do
+        local tok = "nameplate" .. (20 + i)
+        W.unitNames[tok] = "Longname" .. i .. " Surnamebloodfist"
+        W.players[tok] = { faction = "Horde", class = "WARLOCK", level = 60 }
+        W.fire("NAME_PLATE_UNIT_ADDED", tok)
+    end
+    nS = countSent("S")
+    W.advance(4)
+    check(countSent("S") >= nS + 2, "sightings: twenty split over several messages")
+    local okLen = true
+    for _, m in ipairs(W.sent) do if m.m and m.m:sub(1, 2) == "S|" and #m.m > 254 then okLen = false end end
+    check(okLen, "sightings: every message under 255 bytes")
+
+    -- Grouped: one pin per spot
+    local groups = PM.Groups()
+    table.sort(groups, function(a, b) return #a.list > #b.list end)
+    check(#groups == 2 and #groups[1].list == 21 and #groups[2].list == 1, "sightings: grouped into 2 spots ("
+        .. #groups .. ", " .. (groups[1] and #groups[1].list or 0) .. ")")
+
+    -- Baked data
+    check(#HD.spots == 5 and #HD.quests == 5, "hotspots: 5 areas, 5 quests")
+    local okPoly = true
+    for _, s in ipairs(HD.spots) do
+        if #s.area < 6 or #s.area % 2 ~= 0 then okPoly = false end
+        for _, v in ipairs(s.area) do if v <= 0 or v >= 1 then okPoly = false end end
+    end
+    check(okPoly, "hotspots: polygons are inside the map")
+    local byId = {}
+    for _, s in ipairs(HD.spots) do byId[s.id] = s end
+    check(PM.SpotAt(1440, 0.61, 0.50) == byId.raynewood, "hotspots: Raynewood holds 61,50")
+    check(PM.Inside(byId.zoram.area, 0.119, 0.345), "hotspots: Zoram Strand includes Zoram'gar Outpost")
+    check(PM.Inside(byId.splintertree.area, 0.735, 0.61) and not PM.Inside(byId.outrunners.area, 0.735, 0.61),
+        "hotspots: Splintertree Post is its own area")
+    check(PM.SpotAt(1439, 0.61, 0.50) == nil and PM.SpotAt(1440, 0.45, 0.30) == nil, "hotspots: none off the areas")
+    local lo, hi = PM.Span({ 0.1, 0.1, 0.3, 0.1, 0.3, 0.3, 0.1, 0.3 }, 0.2)
+    check(math.abs(lo - 0.1) < 1e-9 and math.abs(hi - 0.3) < 1e-9, "hotspots: fill span of a square")
+
+    -- The world map: off, then on
+    WorldMapFrame:Hide(); W.shownMap = 1440; WorldMapFrame:Show()
+    W.advance(0.3)
+    local _, PW = PM.Debug()
+    local function shown(list) local n = 0; for _, f in ipairs(list) do if f:IsShown() and f.item then n = n + 1 end end return n end
+    check(shown(PW.marks) == 0 and shown(PW.pins) == 0, "patrol mode off: nothing drawn")
+    local btn
+    for _, f in ipairs(W.frames) do if f._kind == "Button" and f.label and f.icon and f._scripts.OnClick and f.label._text and f.label._text:find("Patrol mode") then btn = f end end
+    check(btn and btn:IsShown() and btn.label._text == "Patrol mode", "patrol mode: button on the Ashenvale map")
+    btn._scripts.OnClick(btn)
+    check(ns.db.patrolMode == true and btn.label._text == "Patrol mode: on", "patrol mode: button turns it on")
+    W.advance(0.3)
+    check(shown(PW.marks) == 5 and shown(PW.quests) == 5 and shown(PW.pins) == 2,
+        "patrol mode on: 5 hotspots, 5 quests, 2 sighting pins: " .. shown(PW.marks) .. "/" .. shown(PW.quests) .. "/" .. shown(PW.pins))
+    local big
+    for _, f in ipairs(PW.pins) do if f.item and #f.item.list == 21 then big = f end end
+    check(big and big.count._text == 21 and (big._alpha or 1) > 0.9, "sighting pin: count shown, fresh is opaque")
+
+    -- Hover a hotspot: tooltip, red marker, area drawn
+    local rmark
+    for _, f in ipairs(PW.marks) do if f.item == byId.raynewood then rmark = f end end
+    GameTooltip:Hide()
+    W.cursor = { rmark._cx, rmark._cy }
+    W.advance(0.1)
+    local tip = table.concat(GameTooltip.lines, "\n")
+    check(GameTooltip:GetOwner() == rmark and tip:find("Raynewood Retreat", 1, true) and tip:find("Keeper Ordanus, Laughing Sister", 1, true)
+        and tip:find("! Ordanus", 1, true) and tip:find("Longname1 Surnamebloodfist", 1, true) and tip:find("+15", 1, true), "hotspot hover: tooltip: " .. tip)
+    check(rmark.tex._tex:find("hotspot_hot", 1, true), "hotspot hover: marker turns red")
+    local area = PW.areas.raynewood
+    check(area and area.frame:IsShown() and #area.lines == #byId.raynewood.area / 2 and area.lines[1]._start,
+        "hotspot hover: area outlined")
+    local strips = 0
+    for _, t in ipairs(area.strips) do if t:IsShown() then strips = strips + 1 end end
+    check(strips >= 35, "hotspot hover: area washed (" .. strips .. " strips)")
+    -- a quest marker
+    local qmark
+    for _, f in ipairs(PW.quests) do if f.item.name == "Vorsha the Lasher" then qmark = f end end
+    W.cursor = { qmark._cx, qmark._cy }
+    W.advance(0.1)
+    tip = table.concat(GameTooltip.lines, "\n")
+    check(tip:find("! Vorsha the Lasher", 1, true) and tip:find("Keep Muglash safe", 1, true), "quest hover: game text: " .. tip)
+    check(not area.frame:IsShown() and not rmark.tex._tex:find("hotspot_hot", 1, true), "quest hover: hotspot area gone")
+    -- a sighting pin
+    local mpin
+    for _, f in ipairs(PW.pins) do if f.item and #f.item.list == 1 then mpin = f end end
+    W.cursor = { mpin._cx, mpin._cy }
+    W.advance(0.1)
+    tip = table.concat(GameTooltip.lines, "\n")
+    check(tip:find("Mok Ironhide", 1, true) and tip:find("Shaman", 1, true), "sighting hover: names: " .. tip)
+    W.cursor = { 0, 0 }
+    W.advance(0.1)
+    check(not GameTooltip:IsShown(), "patrol mode: tooltip goes when the cursor leaves")
+
+    -- Another map: no button, nothing drawn
+    W.shownMap = 1439
+    W.advance(0.3)
+    check(not btn:IsShown() and shown(PW.marks) == 0, "patrol mode: only on the Ashenvale map")
+    W.shownMap = 1440
+    W.advance(0.3)
+    -- Sightings fade, then go at 15 min
+    W.advance(600, 30)
+    check(big:IsShown() and big._alpha < 0.6, "sighting pin: fades with age (" .. tostring(big._alpha) .. ")")
+    W.advance(330, 30)
+    check(shown(PW.pins) == 0, "sighting pins: gone after 15 min")
+    check(#PM.Recent() > 0, "sightings: still kept after 15 min")
+    SlashCmdList.MOONWARDENS("patrol mode")
+    check(ns.db.patrolMode == false, "/mw patrol mode toggles it")
+    W.advance(0.3)
+    check(shown(PW.marks) == 0, "patrol mode off again: hotspots gone")
+    WorldMapFrame:Hide()
+    W.map, W.pos = nil, nil
 end
 
 local errs = {}
