@@ -24,6 +24,7 @@ Dialog.lua
 Leaderboard.lua
 Badges.lua
 Ledger.lua
+Patrols.lua
 Hunt.lua
 Captures.lua
 Leaders.lua

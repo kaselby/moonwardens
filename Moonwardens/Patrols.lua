@@ -1,0 +1,560 @@
+-- Patrols: who patrolled Ashenvale, when, and who's signed up to. The guild's
+-- record, kept by every client; nothing in it is ever removed (Kira, 12-25):
+-- a mistake is put right by a later event (an officer's strike).
+--
+-- Kinds (`who`: whose patrol; `from`/`to`: server timestamps):
+--  * live:   `who` started a patrol (a session; `ref` = its id).
+--  * span:   `who` was out in Ashenvale from `from` to `to` (session `ref`).
+--            Sent when a stretch ends, and every 10 minutes while one runs.
+--  * end:    session `ref` ended at `to`.
+--  * sign:   `who` signs up for the half hours from `from` to `to`.
+--  * cancel: `who` takes back sign-up `ref`.
+--  * add:    an officer records a span for `who` (forgot to start, no addon).
+--  * strike: an officer says event `ref` doesn't count, with a note.
+-- PE|1|id|kind|at|who|from|to|ref|note|by   (GUILD; by: the officer, add/strike)
+-- PEQ|1|since                               "send me events after `since`"
+-- Checks on arrival: an officer's kinds only from officers; the rest only
+-- from `who` themself (the sender's name is the server's). Good faith
+-- otherwise: no checks on whether someone really was out.
+--
+-- Credit: half-hour blocks, realm time. A block counts for `who` when their
+-- spans (not struck) cover at least 15 minutes of it. No cap on a block.
+local _, ns = ...
+local Patrols = {}
+ns.Patrols = Patrols
+
+Patrols.MAP = 1440            -- Ashenvale
+Patrols.BLOCK = 1800          -- a half hour
+Patrols.COUNTS = 900          -- seconds out in a block for it to count
+local CHUNK = 600             -- a running stretch is sent this often
+local AFK_PAUSE = 300         -- (the game marks AFK itself after 5 min idle)
+local ASK_AFTER = 300         -- paused this long: "Still on patrol?"
+local GIVE_UP = 900           -- paused this long, no answer: it ends when it paused
+local LIVE_FOR = 900          -- a session with nothing heard this long is over
+local RESUME = 300            -- a reload or relog this soon carries the patrol on
+local FIRST_ASK = 14 * 86400  -- a client with nothing asks for this far back
+local CATCHUP_MAX = 400
+local NOTE_MAX = 80
+local seq = 0
+
+local KINDS = { live = true, span = true, ["end"] = true, sign = true, cancel = true, add = true, strike = true }
+local OFFICER_KINDS = { add = true, strike = true }
+
+local function now() return ns.try(GetServerTime) or time() end
+Patrols.Now = now
+
+local function store()
+    ns.db.patrols = ns.db.patrols or {}
+    return ns.db.patrols
+end
+
+local function clean(s, max)
+    s = tostring(s or ""):gsub("[|\r\n]", " ")
+    if max and #s > max then s = s:sub(1, max) end
+    return s
+end
+
+local function isOfficer(key)
+    if not key then return false end
+    if ns.Ledger and ns.Ledger.IsAdmin then return ns.Ledger.IsAdmin(key) end
+    return ns.Roster and ns.Roster.IsOfficer(key) and true or false
+end
+Patrols.IsOfficer = isOfficer
+
+---------------------------------------------------------------------------
+-- Realm time: half hours and days as the realm counts them (Central).
+---------------------------------------------------------------------------
+local function offset() return ns.Leaderboard and ns.Leaderboard.RealmOffset and ns.Leaderboard.RealmOffset() or 0 end
+Patrols.Offset = offset
+
+-- The block a moment falls in, and when block `b` starts.
+function Patrols.BlockOf(t, off) return math.floor((t + (off or offset())) / Patrols.BLOCK) end
+function Patrols.BlockStart(b, off) return b * Patrols.BLOCK - (off or offset()) end
+
+-- The realm day a moment falls in (days since 1970-01-01), and its start.
+function Patrols.DayOf(t, off) return math.floor((t + (off or offset())) / 86400) end
+function Patrols.DayStart(d, off) return d * 86400 - (off or offset()) end
+
+-- The Monday (a day number) of the week day `d` is in. (1970-01-01 was a Thursday.)
+function Patrols.WeekOf(d) return d - (d + 3) % 7 end
+
+---------------------------------------------------------------------------
+-- The record
+---------------------------------------------------------------------------
+local function add(e)
+    if type(e) ~= "table" or not e.id then return false end
+    local s = store()
+    if s[e.id] then return false end
+    s[e.id] = e
+    ns.fire("PATROLS", e)
+    return true
+end
+
+local function fields(e)
+    return { "PE", ns.Comm.PROTO, e.id, e.kind, e.at, e.who or "", e.from or "", e.to or "", e.ref or "", clean(e.note, NOTE_MAX), e.by or "" }
+end
+
+local function newId()
+    seq = seq + 1
+    return ("%x%x%03x"):format(now(), math.random(0, 0xffff), seq % 4096)
+end
+
+local function publish(e, nowSend)
+    add(e)
+    if nowSend then ns.Comm.SendNow(fields(e), "GUILD") else ns.Comm.Send(fields(e), "GUILD") end
+    return e
+end
+
+local function make(kind, t)
+    t = t or {}
+    t.id, t.kind, t.at = newId(), kind, t.at or now()
+    t.who = t.who or ns.meKey
+    return t
+end
+
+function Patrols.Find(id) return id and store()[id] end
+
+-- Every event, oldest first.
+function Patrols.Events()
+    local list = {}
+    for _, e in pairs(store()) do list[#list + 1] = e end
+    table.sort(list, function(a, b)
+        if a.at ~= b.at then return a.at < b.at end
+        return a.id < b.id
+    end)
+    return list
+end
+
+local function struck()
+    local out = {}
+    for _, e in pairs(store()) do
+        if e.kind == "strike" and e.ref then out[e.ref] = e end
+    end
+    return out
+end
+function Patrols.StrikeOf(id) return struck()[id] end
+
+local function cancelled()
+    local out = {}
+    for _, e in pairs(store()) do
+        if e.kind == "cancel" and e.ref then
+            local s = store()[e.ref]
+            if not s or s.who == e.who then out[e.ref] = e end
+        end
+    end
+    return out
+end
+
+---------------------------------------------------------------------------
+-- Credit
+---------------------------------------------------------------------------
+-- Spans that count, for `who` (nil: everyone): { who, from, to, id, officer }.
+function Patrols.Spans(who, from, to)
+    local x = struck()
+    local list = {}
+    for _, e in pairs(store()) do
+        if (e.kind == "span" or e.kind == "add") and not x[e.id] and (not who or e.who == who)
+                and e.from and e.to and e.to > e.from
+                and (not from or e.to > from) and (not to or e.from < to) then
+            list[#list + 1] = { who = e.who, from = e.from, to = e.to, id = e.id, officer = e.kind == "add" }
+        end
+    end
+    table.sort(list, function(a, b) return a.from < b.from end)
+    return list
+end
+
+-- Seconds out in each block: who -> block -> seconds (overlaps merged, so a
+-- span heard twice, or an officer's add over a span, never counts twice).
+function Patrols.Coverage(from, to)
+    local off = offset()
+    local by = {}
+    for _, s in ipairs(Patrols.Spans(nil, from, to)) do
+        by[s.who] = by[s.who] or {}
+        local l = by[s.who]
+        l[#l + 1] = s
+    end
+    local out = {}
+    for who, l in pairs(by) do
+        local merged, cur = {}, nil
+        for _, s in ipairs(l) do
+            if cur and s.from <= cur[2] then
+                if s.to > cur[2] then cur[2] = s.to end
+            else
+                cur = { s.from, s.to }; merged[#merged + 1] = cur
+            end
+        end
+        local blocks = {}
+        for _, m in ipairs(merged) do
+            local a, b = m[1], m[2]
+            if from and a < from then a = from end
+            if to and b > to then b = to end
+            local blk = Patrols.BlockOf(a, off)
+            while a < b do
+                local edge = Patrols.BlockStart(blk + 1, off)
+                local stop = math.min(edge, b)
+                blocks[blk] = (blocks[blk] or 0) + (stop - a)
+                a, blk = stop, blk + 1
+            end
+        end
+        out[who] = blocks
+    end
+    return out
+end
+
+-- Blocks that count: who -> { block = true }, within [from, to).
+function Patrols.Credited(from, to)
+    local out = {}
+    for who, blocks in pairs(Patrols.Coverage(from, to)) do
+        for b, secs in pairs(blocks) do
+            if secs >= Patrols.COUNTS then
+                out[who] = out[who] or {}
+                out[who][b] = true
+            end
+        end
+    end
+    return out
+end
+
+-- How many blocks count for each guildie from `from` to `to`: who -> n.
+function Patrols.Counts(from, to)
+    local out = {}
+    for who, set in pairs(Patrols.Credited(from, to)) do
+        local n = 0
+        for _ in pairs(set) do n = n + 1 end
+        out[who] = n
+    end
+    return out
+end
+
+-- The week (Monday's day number) a moment's in, and its bounds.
+function Patrols.WeekBounds(t, off)
+    off = off or offset()
+    local mon = Patrols.WeekOf(Patrols.DayOf(t or now(), off))
+    return Patrols.DayStart(mon, off), Patrols.DayStart(mon + 7, off), mon
+end
+
+---------------------------------------------------------------------------
+-- Sign-ups
+---------------------------------------------------------------------------
+-- Sign-ups that stand (not cancelled, not struck), touching [from, to).
+function Patrols.Signs(from, to)
+    local x, c = struck(), cancelled()
+    local list = {}
+    for _, e in pairs(store()) do
+        if e.kind == "sign" and not x[e.id] and not c[e.id] and e.from and e.to
+                and (not from or e.to > from) and (not to or e.from < to) then
+            list[#list + 1] = e
+        end
+    end
+    table.sort(list, function(a, b) return a.from < b.from end)
+    return list
+end
+
+-- Sign up for the half hours from `from` to `to` (rounded out to blocks).
+-- This week and next only; not in the past. Returns the event or nil, why.
+function Patrols.SignUp(from, to)
+    local off = offset()
+    from = Patrols.BlockStart(Patrols.BlockOf(from, off), off)
+    to = Patrols.BlockStart(Patrols.BlockOf(to - 1, off) + 1, off)
+    local t = now()
+    if to <= from then return nil, "Pick a time." end
+    if from < Patrols.BlockStart(Patrols.BlockOf(t, off), off) then return nil, "That time has passed. Start a patrol instead." end
+    local _, weekEnd = Patrols.WeekBounds(t, off)
+    if to > weekEnd + 7 * 86400 then return nil, "Sign-ups go up to the end of next week." end
+    if to - from > 12 * 3600 then return nil, "That's more than 12 hours." end
+    for _, e in ipairs(Patrols.Signs(from, to)) do
+        if e.who == ns.meKey then return nil, "You're already signed up then." end
+    end
+    return publish(make("sign", { from = from, to = to }))
+end
+
+function Patrols.Cancel(signId)
+    local s = Patrols.Find(signId)
+    if not (s and s.kind == "sign" and s.who == ns.meKey) then return nil, "That isn't your sign-up." end
+    if cancelled()[signId] then return nil, "Already cancelled." end
+    return publish(make("cancel", { ref = signId }))
+end
+
+-- My sign-ups still to come, soonest first.
+function Patrols.MySigns()
+    local t, out = now(), {}
+    for _, e in ipairs(Patrols.Signs(t)) do
+        if e.who == ns.meKey then out[#out + 1] = e end
+    end
+    return out
+end
+
+-- Did a sign-up's patrol happen? (Any of its time out.) For no-shows.
+function Patrols.Showed(sign)
+    return #Patrols.Spans(sign.who, sign.from, sign.to) > 0
+end
+
+---------------------------------------------------------------------------
+-- Officers
+---------------------------------------------------------------------------
+function Patrols.Add(who, from, to, note)
+    if not isOfficer(ns.meKey) then return nil, "Only officers can add a patrol for someone." end
+    if not (who and ns.Roster.Get(who)) then return nil, "Pick a guildie on the roster." end
+    if not (from and to and to > from) then return nil, "Pick a time." end
+    if to > now() + 300 then return nil, "That hasn't happened yet." end
+    if to - from > 8 * 3600 then return nil, "That's more than 8 hours." end
+    return publish(make("add", { by = ns.meKey, who = who, from = from, to = to, note = clean(note, NOTE_MAX) }))
+end
+
+function Patrols.Strike(id, note)
+    if not isOfficer(ns.meKey) then return nil, "Only officers can strike a patrol." end
+    local e = Patrols.Find(id)
+    if not (e and (e.kind == "span" or e.kind == "add" or e.kind == "sign")) then return nil, "Nothing to strike." end
+    if struck()[id] then return nil, "Already struck." end
+    note = clean(note, NOTE_MAX)
+    if note == "" then return nil, "Say why." end
+    return publish(make("strike", { by = ns.meKey, who = e.who, ref = id, note = note }))
+end
+
+---------------------------------------------------------------------------
+-- Who's out now
+---------------------------------------------------------------------------
+-- Sessions running: { who, sid, since, last }, longest out first.
+function Patrols.OutNow()
+    local t = now()
+    local sessions = {}
+    for _, e in pairs(store()) do
+        if e.kind == "live" then
+            sessions[e.id] = sessions[e.id] or { who = e.who, sid = e.id, since = e.from or e.at, last = e.at }
+        end
+    end
+    for _, e in pairs(store()) do
+        local s = e.ref and sessions[e.ref]
+        if s and e.who == s.who then
+            if e.kind == "end" then s.ended = true
+            elseif e.kind == "span" and (e.to or 0) > s.last then s.last = e.to end
+        end
+    end
+    local out = {}
+    for _, s in pairs(sessions) do
+        local heard = ns.Comm.lastHeard[s.who]
+        local last = s.last
+        if s.who ~= ns.meKey and heard then last = math.max(last, t - (ns.now() - heard)) end
+        if s.who == ns.meKey then
+            if Patrols.Session() and Patrols.Session().sid == s.sid then out[#out + 1] = s end
+        elseif not s.ended and t - last < LIVE_FOR then
+            out[#out + 1] = s
+        end
+    end
+    table.sort(out, function(a, b) return a.since < b.since end)
+    return out
+end
+
+---------------------------------------------------------------------------
+-- My patrol (the session). db.char.patrol carries it over a reload:
+-- { sid, since, seg (a stretch out started), paused (when it paused) }.
+---------------------------------------------------------------------------
+local function mine()
+    ns.db.char = ns.db.char or {}
+    return ns.db.char.patrol
+end
+function Patrols.Session() return mine() end
+
+local function setMine(s) ns.db.char = ns.db.char or {}; ns.db.char.patrol = s end
+
+local function inZone()
+    local m = ns.Position and ns.Position.ReadMine and ns.Position.ReadMine()
+    if m ~= Patrols.MAP then return false end
+    if ns.try(UnitIsAFK, "player") == true then return false end
+    return true
+end
+Patrols.InZone = inZone
+
+local function closeStretch(s, at, nowSend)
+    if s.seg and at > s.seg then
+        publish(make("span", { from = s.seg, to = at, ref = s.sid }), nowSend)
+    end
+    s.seg = nil
+end
+
+-- Start a patrol. Time counts while I'm in Ashenvale.
+function Patrols.Start()
+    if mine() then return nil, "You're already on patrol." end
+    local t = now()
+    local live = publish(make("live", { from = t }))
+    local s = { sid = live.id, since = t }
+    if inZone() then s.seg = t else s.paused = t end
+    setMine(s)
+    ns.fire("PATROL_STATE", "start")
+    return s
+end
+
+-- End my patrol at `at` (default now).
+function Patrols.End(at, nowSend)
+    local s = mine()
+    if not s then return nil, "You're not on patrol." end
+    at = at or now()
+    closeStretch(s, at, nowSend)
+    publish(make("end", { ref = s.sid, to = at }), nowSend)
+    setMine(nil)
+    ns.fire("PATROL_STATE", "end")
+    return true
+end
+
+-- "I'm heading back": the question goes until it's needed again.
+function Patrols.KeepGoing()
+    local s = mine()
+    if s and s.paused then s.asked = nil; s.paused = now() end
+    ns.fire("PATROL_STATE", "resume")
+end
+
+-- How long I've been out this patrol (counted time), and paused or not.
+function Patrols.Elapsed()
+    local s = mine()
+    if not s then return 0 end
+    local n = 0
+    for _, e in pairs(store()) do
+        if e.kind == "span" and e.ref == s.sid and e.who == ns.meKey then n = n + (e.to - e.from) end
+    end
+    if s.seg then n = n + (now() - s.seg) end
+    return n, s.paused ~= nil
+end
+
+function Patrols.Tick()
+    local s = mine()
+    if not s then return end
+    local t = now()
+    if inZone() then
+        if not s.seg then
+            s.seg, s.paused, s.asked = t, nil, nil
+            ns.fire("PATROL_STATE", "resume")
+        elseif t - s.seg >= CHUNK then
+            closeStretch(s, t); s.seg = t
+        end
+    else
+        if s.seg then
+            closeStretch(s, t)
+            s.paused = t
+            ns.fire("PATROL_STATE", "pause")
+        end
+        s.paused = s.paused or t
+        if t - s.paused >= GIVE_UP then
+            Patrols.End(s.paused)
+        elseif t - s.paused >= ASK_AFTER and not s.asked then
+            s.asked = true
+            ns.fire("PATROL_STATE", "ask")
+        end
+    end
+end
+
+-- Logging out: what's open goes now (the queue won't get another pump).
+-- A reload keeps the patrol (db.char): back within RESUME, it carries on.
+local function onLogout()
+    local s = mine()
+    if not s then return end
+    local t = now()
+    closeStretch(s, t, true)
+    s.paused, s.leftAt = s.paused or t, t
+end
+
+local function resumeAfterLogin()
+    local s = mine()
+    if not s then return end
+    if s.leftAt and now() - s.leftAt > RESUME then
+        local at = s.paused or s.leftAt
+        s.seg = nil
+        Patrols.End(at)
+        ns.print("your patrol ended when you logged out.")
+        return
+    end
+    s.leftAt = nil
+end
+
+---------------------------------------------------------------------------
+-- Messages
+---------------------------------------------------------------------------
+local function decode(f)
+    local e = { id = f[3], kind = f[4], at = tonumber(f[5]), who = f[6] ~= "" and f[6] or nil,
+        from = tonumber(f[7]), to = tonumber(f[8]), ref = f[9] ~= "" and f[9] or nil,
+        note = f[10] ~= "" and f[10] or nil, by = f[11] ~= "" and f[11] or nil }
+    if type(e.id) ~= "string" or #e.id > 24 or not e.at or not KINDS[e.kind] or not e.who then return nil end
+    if (e.kind == "span" or e.kind == "add" or e.kind == "sign") and not (e.from and e.to and e.to > e.from) then return nil end
+    if (e.kind == "end" or e.kind == "cancel" or e.kind == "strike") and not e.ref then return nil end
+    if e.kind == "span" and e.to - e.from > 2 * CHUNK then return nil end
+    return e
+end
+
+local function onPE(f, sender, key, channel)
+    local e = decode(f)
+    if not e then return end
+    if OFFICER_KINDS[e.kind] then
+        -- Sent by its maker: the maker is the sender, whatever it says.
+        -- Passed on in a catch-up: taken on the sender's word (as the Ledger).
+        if channel == "GUILD" then e.by = key end
+        if not isOfficer(e.by) then return end
+    elseif channel == "GUILD" and e.who ~= key then
+        return
+    end
+    add(e)
+end
+
+local function newest()
+    local t = 0
+    for _, e in pairs(store()) do if e.at > t then t = e.at end end
+    return t
+end
+
+-- Catching up: the first replier answers. Officers first: they keep it all
+-- (everyone does, but they're the ones expected to).
+local function repliers(exclude)
+    local list = ns.Leaderboard and ns.Leaderboard.Repliers and ns.Leaderboard.Repliers(exclude) or {}
+    table.sort(list, function(a, b)
+        local oa, ob = isOfficer(a), isOfficer(b)
+        if oa ~= ob then return oa end
+        return a < b
+    end)
+    return list
+end
+Patrols.Repliers = repliers
+
+local function onPEQ(f, sender, key)
+    local since = tonumber(f[3]) or 0
+    if repliers(key)[1] ~= ns.meKey then return end
+    local list = {}
+    for _, e in pairs(store()) do if e.at > since then list[#list + 1] = e end end
+    table.sort(list, function(a, b) return a.at > b.at end)
+    local to = ns.address(sender)
+    if not to then return end
+    for i = math.min(#list, CATCHUP_MAX), 1, -1 do ns.Comm.Send(fields(list[i]), "WHISPER", to) end
+end
+
+function Patrols.AskCatchUp()
+    if not IsInGuild() then return end
+    local n = newest()
+    local since = n > 0 and math.max(0, n - 60) or (now() - FIRST_ASK)
+    ns.Comm.Send({ "PEQ", ns.Comm.PROTO, since }, "GUILD")
+end
+
+ns.onLogin(function()
+    ns.Comm.handlers.PE = onPE
+    ns.Comm.handlers.PEQ = onPEQ
+    store()
+    resumeAfterLogin()
+    ns:On("PLAYER_LOGOUT", onLogout)
+    ns.every(5, Patrols.Tick, "patrol tick")
+    ns.after(22, Patrols.AskCatchUp, "patrol catch-up")
+end, "patrols")
+
+ns.slash.patrol = { help = "open the Patrols tab (start | end | status)", fn = function(rest)
+    local arg = (rest or ""):lower():match("%S+") or ""
+    if arg == "start" then
+        local s, why = Patrols.Start()
+        ns.print(s and "on patrol. Time counts while you're in Ashenvale." or why)
+    elseif arg == "end" then
+        local ok, why = Patrols.End()
+        ns.print(ok and "patrol ended." or why)
+    elseif arg == "status" then
+        local n, paused = Patrols.Elapsed()
+        if mine() then ns.print(("on patrol, %d min out%s."):format(math.floor(n / 60), paused and " (paused)" or ""))
+        else ns.print("not on patrol.") end
+        local wkFrom, wkTo = Patrols.WeekBounds()
+        ns.print(("this week: %d half hours."):format(Patrols.Counts(wkFrom, wkTo)[ns.meKey] or 0))
+    elseif ns.Patrols.Open then
+        ns.Patrols.Open()
+    end
+end }

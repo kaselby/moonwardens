@@ -1812,6 +1812,67 @@ do
     ns.Ledger.Hunt = realHunt
 end
 
+-- Patrols: a session, credit, sign-ups, what's taken from whom
+do
+    local P = ns.Patrols
+    local state = {}
+    ns.listen("PATROL_STATE", function(k) state[#state + 1] = k end)
+    local base = math.floor((1700000000 + W.clock) / 1800 + 1) * 1800 + 60   -- (a minute into a half hour)
+    W.advance(base - (1700000000 + W.clock), 5)
+    W.map, W.pos = 1440, { 0.6, 0.5 }
+    local n0 = countSent("PE")
+    local s = P.Start()
+    W.advance(1, 0.5)
+    check(s and lastSent("PE") and lastSent("PE").m:find("|live|", 1, true), "patrol: start sends live")
+    W.advance(1260, 1)                       -- (21 minutes out)
+    local spans = P.Spans(ns.meKey)
+    check(#spans == 2 and spans[1].to - spans[1].from >= 595, "patrol: a stretch sent every 10 minutes (" .. #spans .. ")")
+    check(math.abs(P.Elapsed() - 1260) <= 6, "patrol: elapsed " .. P.Elapsed())
+    check(#P.OutNow() == 1 and P.OutNow()[1].who == ns.meKey, "patrol: I'm out now")
+    W.map = 1439                             -- (left Ashenvale)
+    W.advance(10, 1)
+    check(state[#state] == "pause" and select(2, P.Elapsed()), "patrol: leaving the zone pauses it")
+    local pausedAt = GetServerTime()
+    W.advance(300, 1)
+    check(state[#state] == "ask", "patrol: Still on patrol? after 5 minutes paused")
+    W.advance(620, 1)
+    check(not P.Session() and state[#state] == "end", "patrol: no answer ends it")
+    local last = lastSent("PE"); last = last and last.m
+    check(last and last:find("|end|", 1, true), "patrol: end sent")
+    local e = P.Find(({ strsplit("|", last) })[3])
+    check(e and math.abs(e.to - pausedAt) <= 6, "patrol: it ended when it paused")
+    -- Credit: 21 min = the first half hour (29 min of it out) counts; the next has none.
+    local cnt = P.Counts(base - 3600, base + 7200)[ns.meKey]
+    check(cnt == 1, "patrol: one half hour counts (" .. tostring(cnt) .. ")")
+    -- Heard from a guildie: theirs counts; one claiming someone else's doesn't.
+    local id = "aa1"
+    recv(("PE|1|%s|span|%d|thalanor oakheart|%d|%d|x||"):format(id, base, base, base + 960), "Thalanor-Oakheart")
+    recv(("PE|1|bb2|span|%d|caelith shade|%d|%d|x||"):format(base, base, base + 960), "Thalanor-Oakheart")
+    check(P.Find("aa1") and not P.Find("bb2"), "patrol: a span only from its own patroller")
+    check(P.Counts(base - 3600, base + 7200)["thalanor oakheart"] == 1, "patrol: theirs counts at 16 minutes")
+    recv(("PE|1|cc3|strike|%d|thalanor oakheart|||aa1|no||"):format(base), "Thalanor-Oakheart")
+    check(not P.Find("cc3"), "patrol: a strike from a non-officer is dropped")
+    local st = P.Strike("aa1", "test")
+    check(st and P.StrikeOf("aa1") and not P.Counts(base - 3600, base + 7200)["thalanor oakheart"], "patrol: an officer's strike stops it counting")
+    check(P.Find("aa1"), "patrol: a struck span is still kept")
+    recv(("PE|1|dd4|add|%d|caelith shade|%d|%d|||sanalune silverwind"):format(base, base, base + 1800), "Thalanor-Oakheart")
+    check(not P.Find("dd4"), "patrol: an add sent by a non-officer is dropped, whatever by= says")
+    -- Sign-ups: future only, cancel keeps it on record.
+    local t = GetServerTime()
+    local sg, why = P.SignUp(t + 7200, t + 9000)
+    check(sg and #P.MySigns() == 1, "patrol: signed up ahead " .. tostring(why))
+    check(not P.SignUp(t - 7200, t - 3600), "patrol: not in the past")
+    check(P.Cancel(sg.id) and #P.MySigns() == 0 and P.Find(sg.id), "patrol: cancelled, still on record")
+    -- Catch-up: asked with nothing heard after; answered by whisper.
+    local before = #W.sent
+    recv("PEQ|1|0", "Thalanor-Oakheart")
+    W.advance(5, 0.25)
+    local whispers = 0
+    for i = before + 1, #W.sent do if W.sent[i].m:sub(1, 3) == "PE|" and W.sent[i].ch == "WHISPER" then whispers = whispers + 1 end end
+    check(whispers >= 5, "patrol: catch-up answered (" .. whispers .. ")")
+    W.map, W.pos = nil, nil
+end
+
 local errs = {}
 for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))
