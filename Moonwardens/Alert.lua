@@ -1,32 +1,70 @@
--- Alert: call nearby guildies for help.
--- A|1|id|map|x|y|layer|kind   (GUILD)   kind = "help"; room for "horde"
--- R|1|id|map|x|y              (WHISPER to the sender)
--- E|1|id                      (GUILD)   ended by the sender or expired
+-- Alert: guild-wide calls for help (the minimal release; Kira 12-25).
+-- Levels: 1 "Need a hand" goes out at once; 2 "Call to arms" and
+-- 3 "Emergency" wait for an officer (the first officer to answer settles
+-- it, and may change the level). An officer's own call goes out at once.
+-- The calls are a record every client keeps, never deleted, as Patrols:
+-- what a call is now (waiting, live, over) is worked out from its events.
 --
--- Receivers: same zone, within half the zone's larger side. They get a
--- chime, a banner that fades after 15 s (3 s after answering), a Respond button and keybind, a
--- minimap edge pip toward the sender, and one chat line. An alert lives 2 min.
--- Sender: the alert button glows; a responder list builds as R arrives, with
--- auto-invite / auto-raid, Invite all, Ping again, End alert.
+-- AE|1|id|kind|at|who|ref|level|need|map|x|y|place|note
+--   raise    `who` raises call `id`: level, need (level 1's "who's needed":
+--            0, 50 or 60), where (map, x, y, place), note
+--   approve  an officer (`who`) approves call `ref`, at `level`
+--   deny     an officer denies call `ref`
+--   now1     the raiser sends waiting call `ref` now, as level 1
+--   end      the raiser or an officer ends call `ref`
+--   respond  `who` answers call `ref`
+--   cant     `who` can't come to call `ref` (level 3)
+-- AEQ|1|since    catch-up: "send me the events after `since`"
+-- Checks on arrival: `who` is the sender (the server's name); approve and
+-- deny only from officers, now1 only from the raiser, end from the raiser
+-- or an officer. Passed on in a catch-up, taken on the replier's word (as
+-- Patrols and the Ledger).
+--
+-- The raiser leads: answers are invited (auto-raid at 5), and a responder
+-- accepts the raiser's invite. What each level looks like is AlertUI.lua.
 local _, ns = ...
 local Alert = {}
 ns.Alert = Alert
 
-local LIFETIME = 120
-local BANNER_TIME = 15
-local AFTER_RESPOND = 3     -- the banner goes this long after you answer
-local SPAM_GUARD = 30
-local SOUND = 8959          -- SOUNDKIT.RAID_WARNING; to be chosen in testing
+Alert.WAIT = 300              -- a waiting level 2/3 expires after this
+Alert.LIFE1 = 300             -- a level 1 lasts this long
+Alert.LIFE = 1800             -- a level 2/3 lasts until ended, or this long
+Alert.NAMES = { "Need a hand", "Call to arms", "Emergency" }
+Alert.NEEDS = { 0, 50, 60 }
+local NOTE_MAX = 60
+local PLACE_MAX = 40
+local CATCHUP_MAX = 300
+local FIRST_ASK = 14 * 86400
+local FRESH = 60              -- a call heard later than this: no sound
+local SEEN_KEEP = 7200
+local SOUND = { [2] = 3081, [3] = 8959 }   -- a whisper's chime; RAID_WARNING
+local SOUND_ASK = 3081                     -- an officer's "Alert request"
+local seq = 0
 
-local active                -- my alert: { id, at, map, x, y, reached, responders = { key -> r } }
-local current               -- alert I received: { id, key, name, map, x, y, at, layer, responded }
-local lastFrom = {}         -- key -> { id, at }  (spam guard)
-local acceptFrom            -- key of a sender whose invite I auto-accept, until `acceptUntil`
-local acceptUntil = 0
-local button, list, banner
+local KINDS = { raise = true, approve = true, deny = true, now1 = true, ["end"] = true, respond = true, cant = true }
+local SETTLE = { approve = true, deny = true, now1 = true }
+
+local function now() return ns.try(GetServerTime) or time() end
+Alert.Now = now
+
+local function clean(s, max)
+    s = tostring(s or ""):gsub("[|\r\n]", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if max and #s > max then
+        -- (cut on a character: a multi-byte one at the cut goes whole)
+        s = s:sub(1, max):gsub("[\194-\244][\128-\191]*$", "")
+    end
+    return s
+end
+
+local function isOfficer(key)
+    if not key then return false end
+    if ns.Ledger and ns.Ledger.IsAdmin then return ns.Ledger.IsAdmin(key) end
+    return ns.Roster and ns.Roster.IsOfficer(key) and true or false
+end
+Alert.IsOfficer = isOfficer
 
 ---------------------------------------------------------------------------
--- Geometry
+-- Geometry and group helpers (also used by the minimap and Patrols)
 ---------------------------------------------------------------------------
 function Alert.Yards(map, x1, y1, x2, y2)
     local w, h = ns.MapMini.ZoneSize(map)
@@ -36,30 +74,17 @@ function Alert.Yards(map, x1, y1, x2, y2)
 end
 
 local DIRS = { "east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast" }
-local SHORT = { east = "E", northeast = "NE", north = "N", northwest = "NW", west = "W", southwest = "SW", south = "S", southeast = "SE" }
 function Alert.Direction(dx, dy)
     local a = math.atan2(-dy, dx)                 -- map y grows southward
     local i = math.floor((a / (2 * math.pi)) * 8 + 0.5) % 8
     return DIRS[i + 1]
 end
 
-function Alert.InRange(map, x, y)
-    local m, px, py = ns.Position.ReadMine()
-    if m ~= map or not px then return false end
-    local w, h = ns.MapMini.ZoneSize(map)
-    if not w then return false end
-    local d = Alert.Yards(map, px, py, x, y)
-    return d <= 0.5 * math.max(w, h), d
+function Alert.MapName(map)
+    local info = map and ns.try(C_Map.GetMapInfo, map)
+    return type(info) == "table" and info.name or "?"
 end
 
-local function mapName(map)
-    local info = ns.try(C_Map.GetMapInfo, map)
-    return type(info) == "table" and info.name or "this zone"
-end
-
----------------------------------------------------------------------------
--- Group helpers
----------------------------------------------------------------------------
 local function groupKeys()
     local keys = {}
     local raid = ns.try(IsInRaid) == true
@@ -86,149 +111,270 @@ local function invite(r)
 end
 Alert.Invite = invite       -- (Patrols.lua's auto-join: { key, address })
 
----------------------------------------------------------------------------
--- Sending
----------------------------------------------------------------------------
-local function newId() return tostring((GetServerTime and GetServerTime() or time()) % 1000000) end
-
-local function broadcast()
-    local layer = ns.Layer and ns.Layer.Mine(active.map) or 0
-    ns.Comm.Send({ "A", ns.Comm.PROTO, active.id, active.map, ("%.4f"):format(active.x), ("%.4f"):format(active.y), layer, "help" }, "GUILD")
+local function addressOf(key)
+    local m = ns.Roster.Get(key)
+    return m and m.address or (key and key:gsub(" ", "-"):gsub("^%l", string.upper):gsub("%-%l", string.upper))
 end
 
-local function countReach()
+function Alert.NameOf(key)
+    local m = key and ns.Roster.Get(key)
+    if m and m.name then return m.name end
+    return key and (key:gsub("(%a)(%a*)", function(a, b) return a:upper() .. b end)) or "?"
+end
+function Alert.ClassOf(key) local m = key and ns.Roster.Get(key); return m and m.classFile end
+function Alert.ShortName(key) return (Alert.NameOf(key):match("^(%S+)")) or "?" end
+
+function Alert.OfficersOnline()
     local n = 0
-    for _, g in pairs(ns.Position.All()) do
-        if g.map == active.map then
-            local d = Alert.Yards(g.map, active.x, active.y, g.x, g.y)
-            local w, h = ns.MapMini.ZoneSize(g.map)
-            if d and d <= 0.5 * math.max(w, h) then n = n + 1 end
-        end
+    for k, m in pairs(ns.Roster.All()) do
+        if m.online and k ~= ns.meKey and isOfficer(k) then n = n + 1 end
     end
     return n
 end
 
--- Press the alert button / keybind. Pressing again while it's open pings again.
-function Alert.Send()
-    if active then return Alert.Ping() end
-    if not IsInGuild() then ns.print("you're not in a guild.") return end
-    local map, x, y = ns.Position.ReadMine()
-    if not (map and x) then ns.print("can't send an alert here (no map position).") return end
-    active = { id = newId(), at = ns.now(), map = map, x = x, y = y, responders = {}, order = {} }
-    active.reached = countReach()
-    broadcast()
-    ns.print(("alert sent to guildies near you in %s."):format(mapName(map)))
-    Alert.UpdateButton()
+---------------------------------------------------------------------------
+-- The record
+---------------------------------------------------------------------------
+local byRef                 -- ref -> list of events (built on first use)
+local raises                -- list of raise events, oldest first
+
+local function store()
+    ns.db.alerts = ns.db.alerts or {}
+    return ns.db.alerts
 end
 
-function Alert.Ping()
-    if not active then return end
-    local map, x, y = ns.Position.ReadMine()
-    if map == active.map and x then active.x, active.y = x, y end
-    active.reached = countReach()
-    broadcast()
-    Alert.UpdateList()
+local function order(a, b)
+    if a.at ~= b.at then return a.at < b.at end
+    return a.id < b.id
 end
 
-function Alert.End()
-    if not active then return end
-    ns.Comm.Send({ "E", ns.Comm.PROTO, active.id }, "GUILD")
-    active = nil
-    Alert.UpdateButton()
-end
-
-function Alert.InviteAll()
-    if not active then return end
-    for _, r in ipairs(active.order) do invite(r) end
-    Alert.UpdateList()
-end
-
-function Alert.Active() return active end
-
-local function onR(f, sender, key)
-    if not active or f[3] ~= active.id then return end
-    local map, x, y = tonumber(f[4]), tonumber(f[5]), tonumber(f[6])
-    local r = active.responders[key]
-    if not r then
-        local m = ns.Roster.Get(key) or {}
-        r = { key = key, name = m.name or sender, address = m.address or ns.address(sender), classFile = m.classFile }
-        active.responders[key] = r
-        active.order[#active.order + 1] = r
+local function index()
+    if byRef then return end
+    byRef, raises = {}, {}
+    for _, e in pairs(store()) do
+        if e.kind == "raise" then raises[#raises + 1] = e
+        elseif e.ref then byRef[e.ref] = byRef[e.ref] or {}; table.insert(byRef[e.ref], e) end
     end
-    if map == active.map and x and y then r.dist = math.floor(Alert.Yards(map, active.x, active.y, x, y) + 0.5) end
-    if ns.db.autoInvite then invite(r) end
-    Alert.UpdateList()
+    table.sort(raises, order)
+    for _, l in pairs(byRef) do table.sort(l, order) end
 end
 
----------------------------------------------------------------------------
--- Receiving
----------------------------------------------------------------------------
-local function onA(f, sender, key)
-    local id, map, x, y = f[3], tonumber(f[4]), tonumber(f[5]), tonumber(f[6])
-    if not (id and map and x and y) then return end
-    local prev = lastFrom[key]
-    local repeatPing = prev and prev.id == id
-    if prev and not repeatPing and ns.now() - prev.at < SPAM_GUARD then return end
-    local ok, d = Alert.InRange(map, x, y)
-    if not ok then return end
-    lastFrom[key] = { id = id, at = ns.now() }
+local version = 0           -- (bumped on each event: Alert.Calls' cache)
+local function add(e)
+    if type(e) ~= "table" or not e.id then return false end
+    local s = store()
+    if s[e.id] then return false end
+    s[e.id] = e
+    version = version + 1
+    if byRef then
+        if e.kind == "raise" then
+            raises[#raises + 1] = e
+            table.sort(raises, order)
+        else
+            local l = byRef[e.ref] or {}
+            byRef[e.ref] = l
+            l[#l + 1] = e
+            table.sort(l, order)
+        end
+    end
+    ns.fire("ALERTS", e)
+    return true
+end
 
-    local m = ns.Roster.Get(key) or {}
-    local responded = repeatPing and current and current.id == id and current.responded
-    local respondedAt = responded and current.respondedAt
-    current = { id = id, key = key, name = m.name or sender, address = m.address or ns.address(sender),
-        classFile = m.classFile, map = map, x = x, y = y, at = ns.now(), layer = tonumber(f[7]) or 0,
-        responded = responded, respondedAt = respondedAt }
-    if ns.Layer and ns.Layer.Private and ns.Layer.Private() then
-        -- No shared layer numbers on this build: only what the evidence proves.
-        local g = ns.Position.Get(key)
-        local rel, sure
-        if g then rel, sure = ns.Position.Relation(g) end
-        current.otherLayer = rel == "other" and sure == true
+local function fields(e)
+    return { "AE", ns.Comm.PROTO, e.id, e.kind, e.at, e.who or "", e.ref or "", e.level or "", e.need or "",
+        e.map or "", e.x and ("%.4f"):format(e.x) or "", e.y and ("%.4f"):format(e.y) or "",
+        clean(e.place, PLACE_MAX), clean(e.note, NOTE_MAX) }
+end
+
+local function newId()
+    seq = seq + 1
+    return ("%x%x%03x"):format(now(), math.random(0, 0xffff), seq % 4096)
+end
+
+local function publish(kind, t)
+    t.id, t.kind, t.at, t.who = newId(), kind, now(), ns.meKey
+    add(t)
+    ns.Comm.Send(fields(t), "GUILD")
+    return t
+end
+
+function Alert.Find(id) return id and store()[id] end
+
+---------------------------------------------------------------------------
+-- A call, now: worked out from its events
+---------------------------------------------------------------------------
+-- status: "waiting" (for an officer), "live", or over: "unanswered",
+-- "denied", "cancelled" (ended while waiting), "ended", "expired".
+function Alert.State(id, t)
+    local r = store()[id]
+    if not r or r.kind ~= "raise" then return nil end
+    index()
+    t = t or now()
+    local s = { id = id, who = r.who, level = r.level, asked = r.level, need = r.need or 0, map = r.map, x = r.x, y = r.y,
+        place = r.place, note = r.note, at = r.at, responders = {}, order = {}, cant = {}, cantOrder = {} }
+    local ended
+    for _, e in ipairs(byRef[id] or {}) do
+        if SETTLE[e.kind] and not s.settled and r.level > 1 and (not ended) then
+            local inTime = e.at < r.at + Alert.WAIT
+            if e.kind == "now1" or inTime then s.settled = e end
+        elseif e.kind == "end" and not ended then
+            ended = e
+        elseif e.kind == "respond" and not s.responders[e.who] then
+            s.responders[e.who] = e
+            s.order[#s.order + 1] = e.who
+        elseif e.kind == "cant" and not s.cant[e.who] then
+            s.cant[e.who] = e
+            s.cantOrder[#s.cantOrder + 1] = e.who
+        end
+    end
+    if r.level == 1 then
+        s.status, s.liveAt = "live", r.at
+    elseif s.settled then
+        local e = s.settled
+        if e.kind == "deny" then s.status, s.by = "denied", e.who
+        elseif e.kind == "now1" then s.status, s.liveAt, s.level = "live", e.at, 1
+        else s.status, s.liveAt, s.level, s.approver = "live", e.at, e.level, e.who end
+    elseif ended then
+        s.status, s.by, s.endedAt = "cancelled", ended.who, ended.at
+    elseif t < r.at + Alert.WAIT then
+        s.status, s.expires = "waiting", r.at + Alert.WAIT
     else
-        local mine = ns.Layer and ns.Layer.Mine(map) or 0
-        current.otherLayer = current.layer ~= 0 and mine ~= 0 and current.layer ~= mine
+        s.status = "unanswered"
     end
-
-    local _, px, py = ns.Position.ReadMine()
-    local _, dx, dy = Alert.Yards(map, px, py, x, y)
-    current.dir = dx and Alert.Direction(dx, dy) or ""
-    current.dist = math.floor(d + 0.5)
-    if ns.db.sound then PlaySound(SOUND, "Master") end
-    ns.print(("|cffffd100%s needs help|r in %s (%d yd %s)%s."):format(current.name, mapName(map),
-        current.dist, SHORT[current.dir] or "", current.otherLayer and ", other layer" or ""))
-    if not responded then Alert.ShowBanner() end -- (a ping again after I answered: pip only)
+    if s.status == "live" then
+        s.expires = s.liveAt + (s.level == 1 and Alert.LIFE1 or Alert.LIFE)
+        if ended then s.status, s.by, s.endedAt = "ended", ended.who, ended.at
+        elseif t >= s.expires then s.status = "expired" end
+    end
+    s.open = s.status == "waiting" or s.status == "live"
+    s.mine = s.who == ns.meKey
+    return s
 end
 
-local function onE(f, sender, key)
-    if current and current.key == key and current.id == f[3] then
-        current = nil
-        if banner then banner:Hide() end
+-- Calls raised since `since` (default: any still open could be), newest first.
+local cache = {}
+function Alert.Calls(since)
+    index()
+    if not since then
+        -- (the minimap asks often: the same second and record, the same answer)
+        local t = now()
+        if cache.t == t and cache.v == version and cache.me == ns.meKey then return cache.list end
+        cache.list = Alert.Calls(t - Alert.WAIT - Alert.LIFE - 60)
+        cache.t, cache.v, cache.me = t, version, ns.meKey
+        return cache.list
     end
+    since = since or (now() - Alert.WAIT - Alert.LIFE - 60)
+    local out = {}
+    for i = #raises, 1, -1 do
+        local r = raises[i]
+        if r.at < since then break end
+        out[#out + 1] = Alert.State(r.id)
+    end
+    return out
 end
 
-function Alert.Respond()
-    if not current or ns.now() - current.at > LIFETIME then return end
+function Alert.Open()
+    local out = {}
+    for _, s in ipairs(Alert.Calls()) do if s.open then out[#out + 1] = s end end
+    return out
+end
+
+-- My own open call (the newest), if any.
+function Alert.Mine()
+    for _, s in ipairs(Alert.Calls()) do if s.mine and s.open then return s end end
+end
+
+-- Does a live call reach me? Level 1's "who's needed" is a level floor.
+function Alert.Fits(s)
+    if s.level > 1 then return true end
+    local lvl = ns.try(UnitLevel, "player") or 60
+    return lvl >= (s.need or 0)
+end
+
+---------------------------------------------------------------------------
+-- Doing
+---------------------------------------------------------------------------
+function Alert.Raise(level, need, note)
+    level = tonumber(level) or 1
+    if level < 1 or level > 3 then return nil, "no such level." end
+    if not IsInGuild() then return nil, "you're not in a guild." end
+    if Alert.Mine() then return nil, "you already have a call open: end it first." end
     local map, x, y = ns.Position.ReadMine()
-    ns.Comm.Send({ "R", ns.Comm.PROTO, current.id, map or 0, ("%.4f"):format(x or 0), ("%.4f"):format(y or 0) },
-        "WHISPER", current.address)
-    current.responded = true
-    current.respondedAt = current.respondedAt or ns.now()
-    if ns.db.autoAccept then acceptFrom, acceptUntil = current.key, ns.now() + LIFETIME end
-    ns.print(("you answered %s's call."):format(current.name))
-    Alert.ShowBanner()
+    local place = clean(ns.try(GetSubZoneText) or "", PLACE_MAX)
+    if place == "" then place = clean(ns.try(GetZoneText) or "", PLACE_MAX) end
+    local r = publish("raise", { level = level, need = level == 1 and (tonumber(need) or 0) or 0,
+        map = map, x = x, y = y, place = place, note = clean(note, NOTE_MAX) })
+    if level > 1 and isOfficer(ns.meKey) then publish("approve", { ref = r.id, level = level }) end
+    ns.fire("ALERT_VIEW")
+    return Alert.State(r.id)
 end
 
-function Alert.Current()
-    if current and ns.now() - current.at > LIFETIME then current = nil end
-    return current
+function Alert.Approve(id, level)
+    local s = Alert.State(id)
+    if not (s and s.status == "waiting") then return nil, "that call isn't waiting any more." end
+    if not isOfficer(ns.meKey) then return nil, "only officers approve calls." end
+    publish("approve", { ref = id, level = tonumber(level) or s.level })
+    ns.fire("ALERT_VIEW")
+    return true
 end
 
--- Where the minimap pip points, or nil.
-function Alert.PipTarget()
-    local c = Alert.Current()
-    if c then return c.map, c.x, c.y end
+function Alert.Deny(id)
+    local s = Alert.State(id)
+    if not (s and s.status == "waiting") then return nil, "that call isn't waiting any more." end
+    if not isOfficer(ns.meKey) then return nil, "only officers deny calls." end
+    publish("deny", { ref = id })
+    ns.fire("ALERT_VIEW")
+    return true
 end
+
+-- "Send it now as level 1": a waiting call, or one no officer answered.
+function Alert.SendAsOne(id)
+    local s = Alert.State(id)
+    if not (s and s.mine and (s.status == "waiting" or s.status == "unanswered")) then return nil, "that call can't go as level 1 now." end
+    publish("now1", { ref = id, level = 1 })
+    ns.fire("ALERT_VIEW")
+    return true
+end
+
+function Alert.End(id)
+    local s = id and Alert.State(id) or Alert.Mine()
+    if not (s and s.open) then return nil, "no open call to end." end
+    if not (s.mine or isOfficer(ns.meKey)) then return nil, "only its raiser or an officer can end a call." end
+    publish("end", { ref = s.id })
+    ns.fire("ALERT_VIEW")
+    return true
+end
+
+local acceptFrom, acceptUntil = nil, 0
+
+-- The call Respond answers by default: the newest live one that reaches me,
+-- not mine, not answered yet.
+function Alert.ToAnswer()
+    for _, s in ipairs(Alert.Calls()) do
+        if s.status == "live" and not s.mine and Alert.Fits(s) and not s.responders[ns.meKey] and not s.cant[ns.meKey] then return s end
+    end
+end
+
+function Alert.Respond(id)
+    local s = id and Alert.State(id) or Alert.ToAnswer()
+    if not (s and s.status == "live") then ns.print("no call to answer.") return end
+    if s.mine then return end
+    if not s.responders[ns.meKey] then publish("respond", { ref = s.id }) end
+    acceptFrom, acceptUntil = s.who, ns.now() + 600
+    ns.print(("you answered %s's call. Their invite will be accepted."):format(Alert.NameOf(s.who)))
+    ns.fire("ALERT_VIEW")
+end
+
+function Alert.CantCome(id)
+    local s = id and Alert.State(id) or Alert.ToAnswer()
+    if not (s and s.status == "live") or s.mine or s.cant[ns.meKey] then return end
+    publish("cant", { ref = s.id })
+    ns.fire("ALERT_VIEW")
+end
+
+-- (the old name: the keybind and the alert button open the box)
+function Alert.Send() if ns.AlertUI then ns.AlertUI.OpenRaise() end end
 
 local function onPartyInvite(name)
     if not acceptFrom or ns.now() > acceptUntil then return end
@@ -241,221 +387,232 @@ local function onPartyInvite(name)
     -- as "Moonwardens".)
 end
 
----------------------------------------------------------------------------
--- Banner (receiver)
----------------------------------------------------------------------------
-local function buildBanner()
-    banner = CreateFrame("Frame", "MoonwardensAlertBanner", UIParent)
-    banner:SetSize(560, 74)
-    banner:SetPoint("TOP", UIParent, "TOP", 0, -110)
-    banner:SetFrameStrata("HIGH")
-    banner:Hide()
-    local bg = banner:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(); bg:SetColorTexture(0, 0, 0, 0.6)
-    for _, edge in ipairs({ "TOP", "BOTTOM" }) do
-        local l = banner:CreateTexture(nil, "ARTWORK")
-        l:SetColorTexture(0.85, 0.68, 0.1, 0.9)
-        l:SetHeight(1)
-        l:SetPoint(edge .. "LEFT", 40, 0); l:SetPoint(edge .. "RIGHT", -40, 0)
-    end
-    banner.title = banner:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
-    banner.title:SetPoint("TOP", 0, -12)
-    banner.sub = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    banner.sub:SetPoint("TOP", banner.title, "BOTTOM", 0, -6)
-    banner.respond = CreateFrame("Button", nil, banner, "UIPanelButtonTemplate")
-    banner.respond:SetSize(96, 22)
-    banner.respond:SetPoint("TOP", banner, "BOTTOM", -40, -4)
-    banner.respond:SetScript("OnClick", function() Alert.Respond() end)
-    banner.key = banner:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    banner.key:SetPoint("LEFT", banner.respond, "RIGHT", 6, 0)
-    banner:SetScript("OnUpdate", ns.guard(function(self)
-        local c = Alert.Current()
-        if not c then self:Hide() return end
-        local left = BANNER_TIME - (ns.now() - c.at)
-        if c.respondedAt then left = math.min(left, AFTER_RESPOND - (ns.now() - c.respondedAt)) end
-        if left <= 0 then self:Hide() return end
-        self:SetAlpha(left < 2 and left / 2 or 1)
-        local sub = ("%s - %d yards %s"):format(mapName(c.map), c.dist or 0, c.dir or "")
-        if c.otherLayer then sub = sub .. " - other layer" end
-        self.sub:SetText(sub .. ("  |cff9d9d9dfades in %ds|r"):format(math.ceil(left)))
-    end, "banner"))
+-- An answer to my live call: invite them.
+local function onEvent(e)
+    if e.kind ~= "respond" or e.who == ns.meKey or not ns.db.autoInvite then return end
+    local s = Alert.State(e.ref)
+    if not (s and s.mine and s.status == "live") then return end
+    invite({ key = e.who, address = addressOf(e.who) })
 end
 
-function Alert.ShowBanner()
-    if not banner then buildBanner() end
-    local c = current
-    if not c then banner:Hide() return end
-    local r, g, b = ns.classColor(c.classFile)
-    banner.title:SetText(("|cff%02x%02x%02x%s|r needs help!"):format(r * 255, g * 255, b * 255, c.name))
-    banner.respond:SetText(c.responded and "Responded" or "Respond")
-    banner.respond:SetEnabled(not c.responded)
-    local key = GetBindingKey and GetBindingKey("MOONWARDENS_RESPOND")
-    banner.key:SetText(key and not c.responded and ("or press " .. key) or "")
-    banner:SetAlpha(1)
-    banner:Show()
+function Alert.InviteAll()
+    local s = Alert.Mine()
+    if not (s and s.status == "live") then return end
+    for _, k in ipairs(s.order) do invite({ key = k, address = addressOf(k) }) end
 end
 
----------------------------------------------------------------------------
--- Alert button + responder list (sender)
----------------------------------------------------------------------------
-local function buildList()
-    local ok
-    ok, list = pcall(CreateFrame, "Frame", "MoonwardensAlertList", button, "BackdropTemplate")
-    if not ok then list = CreateFrame("Frame", "MoonwardensAlertList", button) end
-    list:SetSize(220, 100)
-    list:SetPoint("TOPRIGHT", button, "TOPLEFT", -6, 0)
-    list:SetFrameStrata("MEDIUM")
-    if list.SetBackdrop then
-        list:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
-        list:SetBackdropColor(0.04, 0.04, 0.04, 0.92)
-        list:SetBackdropBorderColor(0.85, 0.68, 0.1, 1)
-    end
-    list.title = ns.UI.Text(list, nil, ns.UI.GOLD, "LEFT")
-    list.title:SetPoint("TOPLEFT", 10, -8)
-    list.rows = {}
-    local function cb(label, setting)
-        local c = CreateFrame("CheckButton", nil, list, "UICheckButtonTemplate")
-        c:SetSize(20, 20)
-        local t = ns.UI.Text(list, "small", nil, "LEFT"); t:SetPoint("LEFT", c, "RIGHT", 2, 0); t:SetText(label)
-        c:SetScript("OnClick", function(self) ns.db[setting] = self:GetChecked() and true or false; ns.fire("SETTINGS", setting) end)
-        c.setting = setting
-        return c
-    end
-    list.autoInvite = cb("Auto-invite responders", "autoInvite")
-    list.autoRaid = cb("Convert to raid at 5", "autoRaid")
-    local function btn(label, fn)
-        local b = CreateFrame("Button", nil, list, "UIPanelButtonTemplate")
-        b:SetSize(64, 20); b:SetText(label)
-        b:SetScript("OnClick", fn)
-        return b
-    end
-    list.inviteAll = btn("Invite all", Alert.InviteAll)
-    list.ping = btn("Ping again", Alert.Ping)
-    list.stop = btn("End alert", Alert.End)
-    list.foot = ns.UI.Text(list, "small", ns.UI.GREY, "LEFT")
-    list:SetScript("OnUpdate", ns.guard(function(self, el)
-        self.acc = (self.acc or 0) + el
-        if self.acc < 1 then return end
-        self.acc = 0
-        Alert.UpdateList()
-    end, "alert list"))
-end
-
-function Alert.UpdateList()
-    if not list then return end
-    if not active then list:Hide() return end
-    local left = LIFETIME - (ns.now() - active.at)
-    if left <= 0 then Alert.End() return end
-    local n = #active.order
-    list.title:SetText(("Help called - %d responding"):format(n))
-    local inGroup = groupKeys()
-    local y = -26
-    for i, r in ipairs(active.order) do
-        local row = list.rows[i]
-        if not row then
-            row = { name = ns.UI.Text(list, "small", nil, "LEFT"), info = ns.UI.Text(list, "small", nil, "RIGHT") }
-            list.rows[i] = row
+-- Where the minimap pip points: the newest live call that reaches me.
+function Alert.PipTarget()
+    for _, s in ipairs(Alert.Calls()) do
+        if s.status == "live" and not s.mine and Alert.Fits(s) and not s.cant[ns.meKey] and s.map and s.x then
+            return s.map, s.x, s.y
         end
-        row.name:SetPoint("TOPLEFT", 10, y); row.info:SetPoint("TOPRIGHT", -10, y)
-        row.name:SetText(r.name); row.name:SetTextColor(ns.classColor(r.classFile))
-        local status = inGroup[r.key] and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t"
-            or r.invited and "|cffffd100inv.|r" or ""
-        row.info:SetText((r.dist and ("%d yd "):format(r.dist) or "") .. status)
-        row.name:Show(); row.info:Show()
-        y = y - 14
     end
-    for i = n + 1, #list.rows do list.rows[i].name:Hide(); list.rows[i].info:Hide() end
-    y = y - 4
-    list.autoInvite:SetPoint("TOPLEFT", 6, y); list.autoInvite:SetChecked(ns.db.autoInvite)
-    list.autoRaid:SetPoint("TOPLEFT", 6, y - 18); list.autoRaid:SetChecked(ns.db.autoRaid)
-    y = y - 42
-    list.inviteAll:SetPoint("TOPLEFT", 10, y); list.ping:SetPoint("LEFT", list.inviteAll, "RIGHT", 4, 0)
-    list.stop:SetPoint("LEFT", list.ping, "RIGHT", 4, 0)
-    list.foot:SetPoint("TOPLEFT", 10, y - 24)
-    list.foot:SetText(("%d:%02d left - reached %d guildies"):format(left / 60, left % 60, active.reached or 0))
-    list:SetHeight(-y + 44)
-    list:Show()
 end
 
-local function savePos()
-    local p, _, rp, x, y = button:GetPoint()
-    ns.db.alertButtonPos = { p, rp, x, y }
+---------------------------------------------------------------------------
+-- Telling me: once per call and stage. Remembered across a reload
+-- (db.alertSeen), so a reload doesn't sound it again.
+---------------------------------------------------------------------------
+local function seen()
+    ns.db.alertSeen = ns.db.alertSeen or {}
+    return ns.db.alertSeen
+end
+Alert.Seen = function(id) return seen()[id] end
+
+local COLORS = { "ffd27a", "ff9b2f", "ff3b3b" }
+Alert.COLORS = { { 1, 0.82, 0.48 }, { 1, 0.61, 0.18 }, { 1, 0.23, 0.23 } }
+function Alert.Badge(level) return ("|cff%s[%d]|r"):format(COLORS[level] or "ffffff", level) end
+
+local function links() return EventRegistry and EventRegistry.RegisterCallback and true or false end
+local function link(action, id, label) return ("|cff71d5ff|Haddon:Moonwardens:%s:%s|h[%s]|h|r"):format(action, id, label) end
+
+function Alert.RespondHint(id)
+    if links() then return link("respond", id, "Respond") end
+    local key = GetBindingKey and GetBindingKey("MOONWARDENS_RESPOND")
+    return key and ("press " .. key) or "/mw respond"
 end
 
-local function buildButton()
-    button = CreateFrame("Button", "MoonwardensAlertButton", UIParent)
-    button:SetSize(42, 42)
-    button:SetFrameStrata("MEDIUM")
-    local pos = ns.db.alertButtonPos
-    if pos then button:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
-    else button:SetPoint("RIGHT", UIParent, "RIGHT", -60, -60) end
-    button:SetClampedToScreen(true)
-    button:SetMovable(true)
-    button:RegisterForDrag("LeftButton")
-    button:RegisterForClicks("LeftButtonUp")
-    -- Our own art (media/, drawn by tools_make_icons.py): a red megaphone in
-    -- a red rounded square, so it can't be taken for an action button.
-    local icon = button:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert")
-    icon:SetAllPoints()
-    button.border = button:CreateTexture(nil, "OVERLAY")
-    button.border:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert_glow")
-    button.border:SetBlendMode("ADD")
-    button.border:SetSize(64, 64); button.border:SetPoint("CENTER")
-    local hl = button:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert")
-    hl:SetAllPoints(); hl:SetBlendMode("ADD"); hl:SetAlpha(0.35)
-    button:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 1, -1); icon:SetPoint("BOTTOMRIGHT", 1, -1) end)
-    button:SetScript("OnMouseUp", function() icon:ClearAllPoints(); icon:SetAllPoints() end)
-    button:SetScript("OnClick", function() Alert.Send() end)
-    button:SetScript("OnDragStart", function(self) if not ns.db.alertButtonLocked then self:StartMoving() end end)
-    button:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePos() end)
-    button:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("Call for help", 1, 0.82, 0)
-        GameTooltip:AddLine(active and "Click to ping again." or "Alerts guildies in this zone near you.", 1, 1, 1)
-        if not ns.db.alertButtonLocked then GameTooltip:AddLine("Drag to move.", 0.62, 0.62, 0.62) end
-        GameTooltip:Show()
-    end)
-    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    buildList()
+function Alert.Where(s)
+    if not s.map then return s.place and s.place ~= "" and s.place or "somewhere" end
+    local zone = Alert.MapName(s.map)
+    if s.place and s.place ~= "" and s.place ~= zone then return s.place .. ", " .. zone end
+    return zone
 end
 
-function Alert.UpdateButton()
-    if not button then return end
-    button:SetShown(ns.db.alertButton and true or false)
-    button.border:SetShown(active ~= nil)
-    Alert.UpdateList()
+local function lineFor(s)
+    local who = Alert.NameOf(s.who)
+    local bits = { s.note ~= "" and s.note or Alert.NAMES[s.level], Alert.Where(s) }
+    if s.level == 1 and (s.need or 0) > 0 then bits[#bits + 1] = s.need == 60 and "needs a 60" or ("needs %d+"):format(s.need) end
+    return ("%s %s: %s - %s"):format(Alert.Badge(s.level), who, table.concat(bits, " - "), Alert.RespondHint(s.id))
+end
+Alert.LineFor = lineFor
+
+local function inInstance()
+    local inside, kind = ns.try(IsInInstance)
+    return inside == true and kind ~= "none"
+end
+Alert.InInstance = inInstance
+
+local function announce(s, fresh)
+    ns.print(lineFor(s))
+    if fresh and SOUND[s.level] then pcall(PlaySound, SOUND[s.level], "Master") end
+    if fresh and s.level == 3 and FlashClientIcon then pcall(FlashClientIcon) end
+    if ns.AlertUI then ns.AlertUI.Announce(s, fresh) end
+end
+
+function Alert.Tick()
+    local sn = seen()
+    local t = now()
+    local me = ns.meKey
+    for _, s in ipairs(Alert.Calls()) do
+        local stage = s.status == "waiting" and "w" or s.status == "live" and ("l" .. s.level) or "done"
+        local prev = sn[s.id]
+        if not prev or prev.k ~= stage then
+            local was = prev and prev.k
+            sn[s.id] = { k = stage, t = t, shown = prev and prev.shown }
+            local rec = sn[s.id]
+            if stage == "w" and not s.mine and isOfficer(me) then
+                ns.print(("%s %s asks for a %s: %s - approve it on the card."):format(Alert.Badge(s.level), Alert.NameOf(s.who),
+                    Alert.NAMES[s.level]:lower(), s.note ~= "" and s.note or Alert.Where(s)))
+                if t - s.at < FRESH then pcall(PlaySound, SOUND_ASK, "Master") end
+            elseif stage:sub(1, 1) == "l" and not s.mine and Alert.Fits(s) then
+                rec.shown = true
+                announce(s, t - s.liveAt < FRESH)
+            elseif stage == "done" and s.mine and was then
+                if s.status == "denied" then
+                    ns.print(("%s turned down your %s."):format(Alert.NameOf(s.by), Alert.NAMES[s.asked]:lower()))
+                elseif s.status == "unanswered" then
+                    ns.print(("no officer answered your %s. %s"):format(Alert.NAMES[s.asked]:lower(),
+                        links() and link("now1", s.id, "Send it now as level 1") or "Send it as level 1 from the box by the minimap."))
+                elseif s.status == "expired" then
+                    ns.print("your call is over (it ran its time).")
+                end
+            elseif stage == "done" and prev and prev.shown and s.level > 1 then
+                ns.print(("%s %s's %s is over."):format(Alert.Badge(s.level), Alert.NameOf(s.who), Alert.NAMES[s.level]:lower()))
+            end
+        end
+    end
+    for id, v in pairs(sn) do if t - (v.t or 0) > SEEN_KEEP then sn[id] = nil end end
+    if ns.AlertUI then ns.AlertUI.Update() end
+end
+
+---------------------------------------------------------------------------
+-- Messages
+---------------------------------------------------------------------------
+local function decode(f)
+    local e = { id = f[3], kind = f[4], at = tonumber(f[5]), who = f[6] ~= "" and f[6] or nil,
+        ref = f[7] ~= "" and f[7] or nil, level = tonumber(f[8]), need = tonumber(f[9]),
+        map = tonumber(f[10]), x = tonumber(f[11]), y = tonumber(f[12]),
+        place = f[13] ~= "" and f[13] or nil, note = f[14] or "" }
+    if type(e.id) ~= "string" or #e.id > 24 or not e.at or not KINDS[e.kind] or not e.who then return nil end
+    if e.kind == "raise" then
+        if not (e.level and e.level >= 1 and e.level <= 3) then return nil end
+        e.ref = nil
+    elseif not e.ref then
+        return nil
+    end
+    if e.kind == "approve" and not (e.level and e.level >= 1 and e.level <= 3) then return nil end
+    return e
+end
+
+local function onAE(f, sender, key, channel)
+    local e = decode(f)
+    if not e then return end
+    if channel == "GUILD" and e.who ~= key then return end
+    if e.kind ~= "raise" then
+        local r = store()[e.ref]
+        if e.kind == "approve" or e.kind == "deny" then
+            if not isOfficer(e.who) then return end
+        elseif e.kind == "now1" then
+            if not r or r.who ~= e.who then return end
+        elseif e.kind == "end" then
+            if not (isOfficer(e.who) or (r and r.who == e.who)) then return end
+        end
+    end
+    if add(e) then ns.fire("ALERT_VIEW") end
+end
+
+local function newest()
+    local t = 0
+    for _, e in pairs(store()) do if e.at > t then t = e.at end end
+    return t
+end
+
+local function onAEQ(f, sender, key)
+    local since = tonumber(f[3]) or 0
+    local list = ns.Patrols and ns.Patrols.Repliers and ns.Patrols.Repliers(key) or {}
+    if list[1] ~= ns.meKey then return end
+    local out = {}
+    for _, e in pairs(store()) do if e.at > since then out[#out + 1] = e end end
+    table.sort(out, function(a, b) return a.at > b.at end)
+    local to = ns.address(sender)
+    if not to then return end
+    -- (oldest first, so a raise arrives before what refers to it)
+    for i = math.min(#out, CATCHUP_MAX), 1, -1 do ns.Comm.Send(fields(out[i]), "WHISPER", to) end
+end
+
+function Alert.AskCatchUp()
+    if not IsInGuild() then return end
+    local n = newest()
+    local since = n > 0 and math.max(0, n - 60) or (now() - FIRST_ASK)
+    ns.Comm.Send({ "AEQ", ns.Comm.PROTO, since }, "GUILD")
+end
+
+function Alert.Stats()
+    local n = 0
+    for _ in pairs(store()) do n = n + 1 end
+    return n
 end
 
 ns.onLogin(function()
-    ns.Comm.handlers.A = onA
-    ns.Comm.handlers.R = onR
-    ns.Comm.handlers.E = onE
+    store()
+    ns.Comm.handlers.AE = onAE
+    ns.Comm.handlers.AEQ = onAEQ
     ns:On("PARTY_INVITE_REQUEST", onPartyInvite)
-    buildButton()
-    Alert.UpdateButton()
-    ns.listen("SETTINGS", function(k) if k == "alertButton" then Alert.UpdateButton() end end)
-    ns.every(1, function() if active and ns.now() - active.at >= LIFETIME then Alert.End() end end, "alert expiry")
+    ns.listen("ALERTS", onEvent)
+    ns.listen("ALERT_VIEW", Alert.Tick)
+    if links() then
+        EventRegistry:RegisterCallback("SetItemRef", function(_, l)
+            local action, id = tostring(l):match("^addon:Moonwardens:(%a+%d?):(%w+)")
+            if action == "respond" then ns.guard(Alert.Respond, "respond")(id)
+            elseif action == "now1" then
+                local ok, why = Alert.SendAsOne(id)
+                if not ok then ns.print(why) end
+            end
+        end, Alert)
+    end
+    ns.every(0.5, Alert.Tick, "alert tick")
+    ns.after(25, Alert.AskCatchUp, "alert catch-up")
 end, "alert")
 
-ns.slash.button = { help = "show the alert button and put it back at the centre of the screen", fn = function()
-    if not button then ns.print("the alert button wasn't built; there should be an error in chat from login.") return end
-    ns.db.alertButton = true
-    ns.db.alertButtonPos = nil
-    button:ClearAllPoints()
-    button:SetPoint("CENTER", UIParent, "CENTER", 200, 0)
-    savePos()
-    Alert.UpdateButton()
-    local l, b = button:GetLeft(), button:GetBottom()
-    ns.print(("alert button shown at the centre-right of the screen (shown=%s, visible=%s, strata=%s, left=%s, bottom=%s). Drag it where you want it."):format(
-        tostring(button:IsShown()), tostring(button:IsVisible()), tostring(button:GetFrameStrata()), tostring(l and math.floor(l)), tostring(b and math.floor(b))))
-end }
+-- The last calls, from the record.
+local function history(n)
+    local list = Alert.Calls(0)
+    if #list == 0 then ns.print("no calls in the record yet.") return end
+    ns.print(("the last %d calls:"):format(math.min(n, #list)))
+    for i = 1, math.min(n, #list) do
+        local s = list[i]
+        local by = s.approver and (", approved by " .. Alert.ShortName(s.approver)) or ""
+        ns.print(("  %s %s %s: %s - %s%s; %d answered%s"):format(date("%b %d %H:%M", s.at), Alert.Badge(s.level),
+            Alert.NameOf(s.who), s.note ~= "" and s.note or Alert.NAMES[s.level], s.status, by, #s.order,
+            #s.cantOrder > 0 and (", %d couldn't come"):format(#s.cantOrder) or ""))
+    end
+end
 
-ns.slash.alert = { help = "send an alert (same as the button)", fn = function() Alert.Send() end }
-ns.slash.respond = { help = "answer the last alert", fn = function() Alert.Respond() end }
+ns.slash.alert = { help = "raise an alert (opens the box); /mw alert end | history", fn = function(rest)
+    local arg = (rest or ""):lower():match("%S+") or ""
+    if arg == "end" then
+        local ok, why = Alert.End()
+        ns.print(ok and "call ended." or why)
+    elseif arg == "history" then
+        history(10)
+    else
+        Alert.Send()
+    end
+end }
+ns.slash.respond = { help = "answer the newest call", fn = function() Alert.Respond() end }
 
 BINDING_HEADER_MOONWARDENS = "Moonwardens"
-BINDING_NAME_MOONWARDENS_ALERT = "Call guildies for help"
-BINDING_NAME_MOONWARDENS_RESPOND = "Answer a guildie's call"
+BINDING_NAME_MOONWARDENS_ALERT = "Raise an alert"
+BINDING_NAME_MOONWARDENS_RESPOND = "Answer the newest call"

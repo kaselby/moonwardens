@@ -434,100 +434,227 @@ W.advance(40)
 check(ns.Position.Relation(tg) == "unknown", "out of sight for 30 s: unknown again")
 
 ---------------------------------------------------------------------------
--- Phase 4: alerts
+-- Phase 4: alerts (guild-wide calls; levels 1-3, the record)
 ---------------------------------------------------------------------------
-local A = ns.Alert
+local A, AUI = ns.Alert, ns.AlertUI
 W.pos = { 0.5, 0.5 }
 W.advance(1)
-local function sentWhere(kind) local m = lastSent(kind); return m end
--- Sending
-A.Send()
-W.advance(0.5)
-local am = sentWhere("A")
-check(am and am.ch == "GUILD" and am.m:match("^A|1|%d+|1440|0%.5000|0%.5000|%d+|help$"), "A sent: " .. tostring(am and am.m))
-local aid = am.m:match("^A|1|(%d+)|")
-check(A.Active() and MoonwardensAlertButton.border:IsShown(), "button glows while active")
-check(MoonwardensAlertList:IsShown(), "responder list open")
--- A responder
-W.fire("CHAT_MSG_ADDON", "MWG1", "R|1|" .. aid .. "|1440|0.5050|0.5000", "WHISPER", "Thalanor-Oakheart")
-check(A.Active().order[1] and A.Active().order[1].key == "thalanor oakheart" and A.Active().order[1].dist == 29, "responder listed with distance")
-check(W.invites[#W.invites] == "Thalanor-Oakheart", "auto-invite")
-W.fire("CHAT_MSG_ADDON", "MWG1", "R|1|999999|1440|0.5|0.5", "WHISPER", "Caelith-Shade")
-check(#A.Active().order == 1, "R for another alert id ignored")
--- Full party: convert to raid, then invite
-W.group = { "Thalanor Oakheart", "A B", "C D", "E F" }
-W.fire("CHAT_MSG_ADDON", "MWG1", "R|1|" .. aid .. "|1440|0.5|0.5", "WHISPER", "Caelith-Shade")
-check(W.converted == 1 and W.invites[#W.invites] == "Caelith-Shade", "converted to raid at 5, then invited")
-local nInv = #W.invites
-A.InviteAll()
-check(#W.invites == nInv + 1 and W.invites[#W.invites] == "Caelith-Shade", "invite all skips people in the group")
-W.group, W.raid = {}, false
--- Ping again keeps the id
-local nA = countSent("A")
-A.Send()
-W.advance(0.5)
-check(countSent("A") == nA + 1 and sentWhere("A").m:match("^A|1|(%d+)|") == aid, "ping again, same id")
--- Expiry ends it
-W.advance(121)
-check(not A.Active() and sentWhere("E") and sentWhere("E").m == "E|1|" .. aid, "expires after 2 min with E")
-check(not MoonwardensAlertList:IsShown(), "list closes")
-
--- Receiving
-W.sounds = {}
-local function alertFrom(name, id, x, y, layer)
-    W.fire("CHAT_MSG_ADDON", "MWG1", ("A|1|%s|1440|%.4f|%.4f|%d|help"):format(id, x, y, layer or 0), "GUILD", name)
+local function lastAE(kind)
+    for i = #W.sent, 1, -1 do
+        local m = W.sent[i].m
+        if m:match("^AE|1|[^|]*|" .. kind .. "|") then return W.sent[i], { strsplit("|", m) } end
+    end
 end
-alertFrom("Thalanor-Oakheart", "111", 0.5, 0.5 + 240 / 3844)
-local c = A.Current()
-check(c and c.name == "Thalanor Oakheart" and math.abs(c.dist - 240) < 1 and c.dir == "south", "alert received: distance, direction")
-check(#W.sounds == 1, "chime")
-check(W.prints[#W.prints]:find("Thalanor Oakheart needs help", 1, true) and W.prints[#W.prints]:find("240 yd S", 1, true), "chat line: " .. W.prints[#W.prints])
-check(MoonwardensAlertBanner:IsShown() and MoonwardensAlertBanner.title:GetText():find("needs help", 1, true), "banner shown")
-W.advance(0.2)
-check(MoonwardensAlertBanner.sub:GetText():find("Ashenvale - 240 yards south", 1, true), "banner subtitle: " .. tostring(MoonwardensAlertBanner.sub:GetText()))
-local _, _, pip = ns.MapMini.Debug()
-check(pip:IsShown() and pip._point and math.abs(pip._point[5] + (50 - 6)) < 0.5, "minimap pip on the edge, toward the sender (south)")
--- Spam guard: a new alert from the same sender within 30 s is ignored
-alertFrom("Thalanor-Oakheart", "112", 0.5, 0.5)
-check(A.Current().id == "111", "spam guard")
--- Out of range / other zone
-alertFrom("Caelith-Shade", "200", 0.99, 0.99)
-check(A.Current().key == "thalanor oakheart", "far alert ignored")
-W.fire("CHAT_MSG_ADDON", "MWG1", "A|1|201|1439|0.5|0.5|0|help", "GUILD", "Caelith-Shade")
-check(A.Current().key == "thalanor oakheart", "other zone ignored")
--- Respond
-ns.db.autoAccept = true
-A.Respond()
+local function ae(sender, id, kind, who, ref, level, need, note, channel)
+    local m = table.concat({ "AE", 1, id, kind, GetServerTime(), who, ref or "", level or "", need or "", 1440, "0.5000", "0.5600", "Astranaar", note or "" }, "|")
+    W.fire("CHAT_MSG_ADDON", "MWG1", m, channel or "GUILD", sender)
+end
+local function setRank(i, rank) W.roster[i][2] = rank; ns.Roster.Build() end
+local function lastPrint() return W.prints[#W.prints] or "" end
+local function F() return AUI.Frames() end
+check(A.IsOfficer(ns.meKey), "alerts: I'm an officer (Warden-General)")
+
+-- The raise box
+AUI.OpenRaise()
+check(MoonwardensAlertRaise and MoonwardensAlertRaise:IsShown(), "raise box opens")
+AUI.Pick(2)
+check(F().raise.hint:GetText():find("You're an officer", 1, true), "raise box: an officer's level 2 goes at once")
+AUI.Pick(1, 50)
+check(F().raise.needs[2].sel:IsShown() and not F().raise.needs[1].sel:IsShown(), "who's needed: 50+ picked")
+MoonwardensAlertNote:SetText("Horde rogue at|the flight path")
+AUI.SendRaise()
 W.advance(0.5)
-local rm = sentWhere("R")
-check(rm and rm.ch == "WHISPER" and rm.to == "Thalanor-Oakheart" and rm.m:match("^R|1|111|1440|"), "R whispered to the sender")
-check(MoonwardensAlertBanner.respond:GetText() == "Responded", "button says Responded")
+local am, af = lastAE("raise")
+check(am and am.ch == "GUILD" and af[6] == "sanalune silverwind" and af[8] == "1" and af[9] == "50"
+    and af[14] == "Horde rogue at the flight path", "raise sent (a | in the note made safe): " .. tostring(am and am.m))
+check(not MoonwardensAlertRaise:IsShown(), "box closes on send")
+local my = A.Mine()
+check(my and my.status == "live" and my.level == 1 and my.need == 50, "level 1 is live at once")
+check(F().mine and F().mine:IsShown() and F().mine.title:GetText():find("Your need a hand", 1, true), "my call's panel")
+check(MoonwardensAlertButton.border:IsShown(), "alert button glows while my call is open")
+check(not (F().card and F().card:IsShown()), "no card for my own call")
+local r0, e0 = A.Raise(1)
+check(not r0 and e0:find("already have a call", 1, true), "one open call at a time")
+-- Answers: invited (the raiser leads)
+ae("Thalanor-Oakheart", "r1", "respond", "thalanor oakheart", my.id)
+check(W.invites[#W.invites] == "Thalanor-Oakheart", "an answer is invited")
+check(F().mine.sub:GetText():find("1 coming", 1, true), "panel: 1 coming")
+local nInv = #W.invites
+ae("Caelith-Shade", "r2", "respond", "thalanor oakheart", my.id)
+check(#W.invites == nInv and not A.Find("r2"), "an answer in someone else's name is dropped")
+W.group = { "Thalanor Oakheart", "A B", "C D", "E F" }
+ae("Caelith-Shade", "r3", "respond", "caelith shade", my.id)
+check(W.converted >= 1 and W.invites[#W.invites] == "Caelith-Shade", "converted to raid at 5, then invited")
+W.group, W.raid = {}, false
+-- Ending
+check(A.End(), "end my call")
+W.advance(0.5)
+check(lastAE("end") and A.Mine() == nil and not F().mine:IsShown(), "end sent; panel gone")
+-- An officer's own level 2: raise and approve together
+local s2 = A.Raise(2, 0, "Astranaar raid")
+W.advance(1)
+check(s2 and s2.status == "live" and s2.approver == ns.meKey and lastAE("approve"), "officer's level 2: approved by me, live at once")
+A.End()
+W.advance(1)
+
+-- Receiving a level 1
+W.sounds, W.flashes = {}, 0
+ae("Thalanor-Oakheart", "c1", "raise", "thalanor oakheart", nil, 1, 60, "Horde 60 rogue at the flight path")
+W.advance(0.6)
+check(lastPrint():find("Thalanor Oakheart: Horde 60 rogue", 1, true) and lastPrint():find("needs a 60", 1, true)
+    and lastPrint():find("|Haddon:Moonwardens:respond:c1|h[Respond]|h", 1, true), "level 1 chat line with a Respond link: " .. lastPrint())
+check(#W.sounds == 0, "level 1: no sound")
+check(F().card and F().card:IsShown() and F().card.note:GetText() == "Horde 60 rogue at the flight path", "level 1 card")
+check(F().card.where:GetText():find("Astranaar, Ashenvale - needs a 60", 1, true), "card: where and who's needed: " .. tostring(F().card.where:GetText()))
+local _, _, pip = ns.MapMini.Debug()
+W.advance(0.2)
+check(pip:IsShown(), "minimap pip toward the call")
+W.advance(20)
+check(not F().card:IsShown(), "card fades after 20 s")
+check(A.ToAnswer() and A.ToAnswer().id == "c1", "still answerable after the card")
+EventRegistry:TriggerEvent("SetItemRef", "addon:Moonwardens:respond:c1", "[Respond]", "LeftButton")
+W.advance(0.5)
+local rm, rf = lastAE("respond")
+check(rm and rf[7] == "c1" and rf[6] == "sanalune silverwind", "the chat link answers")
+local acc = W.accepted
 W.fire("PARTY_INVITE_REQUEST", "Caelith-Shade")
-check(W.accepted == 0, "no auto-accept from someone else")
+check(W.accepted == acc, "no auto-accept from someone else")
 W.fire("PARTY_INVITE_REQUEST", "Thalanor-Oakheart")
-check(W.accepted == 1 and #W.popupsHidden == 0, "auto-accept from the sender (the game's invite box left to the game: closing it taints its popups)")
-ns.db.autoAccept = false
--- Banner goes 3 s after answering; a ping again doesn't bring it back; E clears the pip
-check(MoonwardensAlertBanner:IsShown(), "banner still up just after answering")
-W.advance(3)
-check(not MoonwardensAlertBanner:IsShown(), "banner gone 3 s after answering")
-alertFrom("Thalanor-Oakheart", "111", 0.5, 0.5 + 240 / 3844)
-check(not MoonwardensAlertBanner:IsShown() and A.Current().responded, "ping again after answering: no banner")
-check(A.Current() ~= nil, "alert still open after the banner")
-W.fire("CHAT_MSG_ADDON", "MWG1", "E|1|111", "GUILD", "Thalanor-Oakheart")
-W.advance(0.1)
-check(A.Current() == nil and not pip:IsShown(), "E ends it, pip gone")
--- Unanswered: the banner fades after 15 s
+check(W.accepted == acc + 1 and #W.popupsHidden == 0, "the raiser's invite accepted (the game's box left to the game)")
+ae("Thalanor-Oakheart", "c1e", "end", "thalanor oakheart", "c1")
+W.advance(0.6)
+check(A.State("c1").status == "ended" and not pip:IsShown(), "ended by the raiser; pip gone")
+-- Who's needed: too low, nothing
+W.players.player = { level = 40 }
+local np = #W.prints
+ae("Thalanor-Oakheart", "c2", "raise", "thalanor oakheart", nil, 1, 50, "need 50s")
+W.advance(0.6)
+check(#W.prints == np and not F().card:IsShown(), "level 1 for 50+: nothing for a level 40")
+ae("Thalanor-Oakheart", "c2e", "end", "thalanor oakheart", "c2")
+W.players.player = nil
+-- In an instance: the chat line, no card
+W.instance = true
+ae("Thalanor-Oakheart", "c3", "raise", "thalanor oakheart", nil, 1, 0, "in a dungeon?")
+W.advance(0.6)
+check(lastPrint():find("in a dungeon?", 1, true) and not F().card:IsShown(), "instance: level 1 chat line only")
+ae("Thalanor-Oakheart", "c3e", "end", "thalanor oakheart", "c3")
+W.instance = false
+W.advance(0.6)
+
+-- An officer's view: a request, approved as level 3
+W.sounds = {}
+ae("Caelith-Shade", "c4", "raise", "caelith shade", nil, 2, 0, "Horde raid group hitting Astranaar")
+W.advance(0.6)
+check(A.State("c4").status == "waiting", "level 2 waits")
+check(F().officer and F().officer:IsShown() and F().officer.who:GetText():find("asks for a", 1, true), "officer's request card")
+check(#W.sounds == 1 and lastPrint():find("asks for a call to arms", 1, true), "officer: a chime and a chat line")
+ae("Thalanor-Oakheart", "c4x", "approve", "thalanor oakheart", "c4", 2)
+check(not A.Find("c4x") and A.State("c4").status == "waiting", "approve from a non-officer dropped")
+F().officer.lv[3]:GetScript("OnClick")(F().officer.lv[3])
+F().officer.approve:GetScript("OnClick")(F().officer.approve)
+W.advance(0.6)
+local apm, apf = lastAE("approve")
+check(apf and apf[7] == "c4" and apf[8] == "3", "approved, as level 3")
+local s4 = A.State("c4")
+check(s4.status == "live" and s4.level == 3 and s4.approver == ns.meKey and s4.asked == 2, "live at level 3")
+check(not F().officer:IsShown(), "request card gone once settled")
+check(F().banner and F().banner:IsShown() and F().banner.kind:GetText() == "EMERGENCY", "level 3 banner")
+check(F().banner.sub:GetText():find("approved by", 1, true) and F().banner.other:GetText() == "Can't come", "banner: approved by, Can't come")
+check(F().glow and F().glow:IsShown(), "red edge glow")
+check(W.sounds[#W.sounds] == 8959 and W.flashes == 1, "raid-warning sound and taskbar flash")
+W.advance(11)
+check(not F().glow:IsShown(), "glow gone after 10 s")
+W.advance(30)
+check(F().banner:IsShown(), "level 3 doesn't shrink on its own")
+F().banner.other:GetScript("OnClick")(F().banner.other)
+W.advance(0.6)
+check(lastAE("cant") and A.State("c4").cant[ns.meKey], "Can't come recorded")
+check(not F().banner:IsShown() and F().bar:IsShown() and F().bar.text:GetText():find("you can't come", 1, true), "answered: down to the bar")
+W.instance = true
+W.advance(0.6)
+check(F().bar:IsShown(), "level 3 still shows in an instance")
+W.instance = false
+A.End("c4")    -- an officer may end anyone's call
+W.advance(0.6)
+check(A.State("c4").status == "ended" and not F().bar:IsShown(), "an officer ends it; bar gone")
+check(lastPrint():find("is over", 1, true), "chat: the call is over")
+
+-- Level 2 received (approved by an officer elsewhere)
+setRank(2, "High Council")
+W.sounds = {}
+ae("Thalanor-Oakheart", "c5", "raise", "thalanor oakheart", nil, 2, 0, "")
+ae("Thalanor-Oakheart", "c5a", "approve", "thalanor oakheart", "c5", 2)
+W.advance(0.6)
+check(A.State("c5").status == "live" and F().banner:IsShown() and F().banner.kind:GetText() == "CALL TO ARMS", "level 2 banner")
+check(F().banner.title:GetText():find("all welcome", 1, true) and W.sounds[1] == 3081, "no note: where + all welcome; soft chime")
 W.advance(31)
-alertFrom("Thalanor-Oakheart", "113", 0.5, 0.5)
-W.advance(14)
-check(MoonwardensAlertBanner:IsShown(), "unanswered banner up at 14 s")
-W.advance(1.1)
-check(not MoonwardensAlertBanner:IsShown(), "unanswered banner gone after 15 s")
-W.fire("CHAT_MSG_ADDON", "MWG1", "E|1|113", "GUILD", "Thalanor-Oakheart")
--- Direction helper
-check(A.Direction(1, 0) == "east" and A.Direction(0, -1) == "north" and A.Direction(-1, 1) == "southwest", "compass")
+check(not F().banner:IsShown() and F().bar:IsShown(), "level 2 shrinks to the bar after 30 s")
+F().bar:GetScript("OnClick")(F().bar)
+check(F().banner:IsShown(), "clicking the bar opens it again")
+F().banner.respond:GetScript("OnClick")(F().banner.respond)
+W.advance(0.6)
+check(A.State("c5").responders[ns.meKey] and F().bar:IsShown() and F().bar.text:GetText():find("you're going", 1, true), "Respond: the bar says I'm going")
+ae("Thalanor-Oakheart", "c5e", "end", "thalanor oakheart", "c5")
+W.instance = true
+ae("Thalanor-Oakheart", "c6", "raise", "thalanor oakheart", nil, 2, 0, "x")
+ae("Thalanor-Oakheart", "c6a", "approve", "thalanor oakheart", "c6", 2)
+W.advance(0.6)
+check(not F().banner:IsShown() and not F().bar:IsShown() and lastPrint():find("Call to arms", 1, true) == nil and lastPrint():find("[2]", 1, true), "instance: level 2 chat line only")
+ae("Thalanor-Oakheart", "c6e", "end", "thalanor oakheart", "c6")
+W.instance = false
+W.advance(0.6)
+
+-- As a member: my level 2 waits for an officer
+setRank(1, "Initiate")
+check(not A.IsOfficer(ns.meKey), "now I'm not an officer")
+local nApp = select(2, lastAE("approve"))[3]
+local w = A.Raise(2, 0, "need help at Raynewood")
+W.advance(0.6)
+check(w.status == "waiting" and select(2, lastAE("approve"))[3] == nApp, "member's level 2: raised, not approved")
+check(F().mine.title:GetText():find("waiting for an officer", 1, true) and F().mine.sub:GetText():find("1 officer online", 1, true), "waiting panel: officers online, expiry")
+ae("Thalanor-Oakheart", "w1a", "approve", "thalanor oakheart", w.id, 2)
+W.advance(0.6)
+check(A.State(w.id).status == "live" and A.State(w.id).approver == "thalanor oakheart", "an officer approves it")
+check(F().mine.sub:GetText():find("approved by Thalanor", 1, true), "panel: approved by")
+A.End()
+W.advance(0.6)
+-- Unanswered: send it as level 1
+local w2 = A.Raise(3, 0, "help")
+W.advance(301)
+check(A.State(w2.id).status == "unanswered", "unanswered after 5 min")
+check(lastPrint():find("no officer answered", 1, true) and lastPrint():find("addon:Moonwardens:now1:" .. w2.id, 1, true), "chat: send it now as level 1 (a link)")
+check(F().mine:IsShown() and F().mine.b1:GetText() == "Send as level 1", "panel offers level 1")
+ae("Thalanor-Oakheart", "w2a", "approve", "thalanor oakheart", w2.id, 3)
+check(A.State(w2.id).status == "unanswered", "an approval after it expired doesn't count")
+EventRegistry:TriggerEvent("SetItemRef", "addon:Moonwardens:now1:" .. w2.id)
+W.advance(0.6)
+local s6 = A.State(w2.id)
+check(s6.status == "live" and s6.level == 1 and s6.asked == 3, "sent as level 1")
+A.End()
+W.advance(0.6)
+-- Denied
+local w3 = A.Raise(2, 0, "")
+ae("Thalanor-Oakheart", "w3d", "deny", "thalanor oakheart", w3.id)
+W.advance(0.6)
+check(A.State(w3.id).status == "denied" and lastPrint():find("Thalanor Oakheart turned down your call to arms", 1, true), "denied, and told")
+F().mine.b2:GetScript("OnClick")(F().mine.b2)
+check(not F().mine:IsShown(), "dismissed")
+-- now1 only from the raiser; end only from the raiser or an officer
+ae("Caelith-Shade", "c7", "raise", "caelith shade", nil, 2, 0, "")
+setRank(2, "Sentinel")
+ae("Thalanor-Oakheart", "c7n", "now1", "thalanor oakheart", "c7", 1)
+ae("Thalanor-Oakheart", "c7e", "end", "thalanor oakheart", "c7")
+check(not A.Find("c7n") and not A.Find("c7e"), "now1/end from someone else dropped")
+ae("Caelith-Shade", "c7c", "end", "caelith shade", "c7")
+check(A.State("c7").status == "cancelled", "raiser cancels while waiting")
+setRank(1, "Warden-General")
+-- The record: kept, and caught up
+local before = A.Stats()
+check(before >= 30, "everything is in the record: " .. before)
+W.fire("CHAT_MSG_ADDON", "MWG1", "AE|1|old1|raise|1600000000|velanya dawnleaf||1|0|1440|0.5|0.5|x|old", "WHISPER", "Thalanor-Oakheart")
+check(A.Find("old1") and A.State("old1").status == "expired", "a catch-up's old call is kept, not shown")
 check(io.open("Moonwardens/Bindings.xml"):read("*a"):find("Moonwardens.Alert.Respond()", 1, true), "keybinds file")
+check(A.Direction(1, 0) == "east" and A.Direction(0, -1) == "north" and A.Direction(-1, 1) == "southwest", "compass")
 
 ---------------------------------------------------------------------------
 -- Phase 5: leaderboard

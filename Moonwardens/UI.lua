@@ -183,10 +183,8 @@ UI.SETTINGS = {
     { "Alerts" },
     { "alertButton", "Show the alert button", function() if ns.Alert and ns.Alert.UpdateButton then ns.Alert.UpdateButton() end end },
     { "alertButtonLocked", "Lock the alert button in place" },
-    { "autoInvite", "Invite guildies who respond to my alert" },
+    { "autoInvite", "Invite guildies who answer my call" },
     { "autoRaid", "Convert to a raid when the party is full" },
-    { "autoAccept", "Accept the invite when I respond to an alert" },
-    { "sound", "Play a sound for alerts" },
     { "Patrols" },
     { "patrolTracker", "Show the patrol tracker by the minimap" },
     { "patrolAutoJoin", "Join the patrol group automatically when I start a patrol" },
@@ -444,7 +442,23 @@ function UI.MinimapTooltip(tt)
     local update = ns.Comm.Version and ns.Comm.Version.TooltipLine()
     if update then tt:AddLine(update, 0.12, 1, 0) end
     tt:AddLine("Click: settings", 0.62, 0.62, 0.62)
+    tt:AddLine("Right-click: raise an alert", 0.62, 0.62, 0.62)
     tt:AddLine("Drag: move this button", 0.62, 0.62, 0.62)
+end
+
+-- Right-click: a small menu (the game's menu, if this client has it; else
+-- straight to the raise box).
+function UI.MinimapMenu(owner)
+    local raise = function() if ns.AlertUI then ns.guard(ns.AlertUI.OpenRaise, "raise")() end end
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return raise() end
+    MenuUtil.CreateContextMenu(owner, function(_, root)
+        root:CreateTitle("Moonwardens")
+        root:CreateButton("Raise an alert...", raise)
+        local open = ns.Alert and ns.Alert.Mine()
+        if open then root:CreateButton("End my call", function() ns.Alert.End(open.id) end) end
+        root:CreateButton("Patrols", function() if ns.Patrols and ns.Patrols.Open then ns.Patrols.Open() end end)
+        root:CreateButton("Settings", function() ns.ToggleWindow(9) end)
+    end)
 end
 
 local function buildMinimapButton()
@@ -463,7 +477,8 @@ local function buildMinimapButton()
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
     border:SetSize(53, 53); border:SetPoint("TOPLEFT")
     -- Settings only: the other pages are tabs on the guild window (J).
-    mmb:SetScript("OnClick", function()
+    mmb:SetScript("OnClick", function(self, which)
+        if which == "RightButton" then return UI.MinimapMenu(self) end
         if MoonwardensFrame and MoonwardensFrame:IsShown() then MoonwardensFrame:Hide() else ns.ToggleWindow(9) end
     end)
     mmb:SetScript("OnEnter", function(self)

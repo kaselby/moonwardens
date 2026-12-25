@@ -310,6 +310,12 @@ function AcceptGroup() W.accepted = W.accepted + 1 end
 function StaticPopup_Hide(w) table.insert(W.popupsHidden, w) end
 function PlaySound(id) table.insert(W.sounds, id) end
 function GetBindingKey(b) if b == "MOONWARDENS_RESPOND" then return "ALT-R" end end
+W.flashes = 0
+function FlashClientIcon() W.flashes = W.flashes + 1 end
+-- Chat links: the game's EventRegistry "SetItemRef" (addon: links)
+EventRegistry = { cbs = {} }
+function EventRegistry:RegisterCallback(ev, fn, owner) self.cbs[ev] = self.cbs[ev] or {}; table.insert(self.cbs[ev], { fn, owner }) end
+function EventRegistry:TriggerEvent(ev, ...) for _, c in ipairs(self.cbs[ev] or {}) do c[1](c[2], ...) end end
 -- Honorable kills and weekly reset
 W.hk = nil            -- GetPVPSessionStats() kills; nil = not available yet
 function GetPVPSessionStats() return W.hk, 0 end
