@@ -294,6 +294,9 @@ end
 -- Players for the "seen in the world" check: W.units[token].name = "First Last"
 function UnitIsPlayer(u) return W.units[u] ~= nil and W.units[u].name ~= nil end
 function InviteUnit(name) table.insert(W.invites, name) end
+W.leader = false
+function UnitIsGroupLeader(u) return u == "player" and W.leader end
+function UnitIsGroupAssistant(u) return false end
 function ConvertToRaid() W.converted = W.converted + 1; W.raid = true end
 function AcceptGroup() W.accepted = W.accepted + 1 end
 function StaticPopup_Hide(w) table.insert(W.popupsHidden, w) end

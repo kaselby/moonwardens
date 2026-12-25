@@ -84,6 +84,7 @@ local function invite(r)
     pcall(inv, r.address)
     r.invited = true
 end
+Alert.Invite = invite       -- (Patrols.lua's auto-join: { key, address })
 
 ---------------------------------------------------------------------------
 -- Sending

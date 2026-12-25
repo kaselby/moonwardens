@@ -1936,6 +1936,57 @@ do
     W.advance(1, 0.5)
 end
 
+-- Auto-join: one patrol group
+do
+    local P = ns.Patrols
+    W.map, W.pos = 1440, { 0.6, 0.5 }
+    W.group, W.leader, W.raid = {}, false, false
+    ns.db.patrolAutoJoin = true
+    P.Start()
+    local mySince = P.Session().since
+    W.advance(2, 0.5)
+    check(lastSent("PJ") and lastSent("PJ").m:find("|0$"), "auto-join: start sends PJ (not grouped)")
+    local function live(id, who, sender, since)
+        recv(("PE|1|%s|live|%d|%s|%d||||"):format(id, since, who, since), sender)
+    end
+    -- Thalanor starts after me; nobody's grouped: I'm first out, so I invite.
+    local n = #W.invites
+    live("lv1", "thalanor oakheart", "Thalanor-Oakheart", mySince + 60)
+    recv("PJ|1|lv1|0", "Thalanor-Oakheart")
+    W.advance(4, 0.5)
+    check(#W.invites == n + 1 and W.invites[#W.invites] == "Thalanor-Oakheart", "auto-join: the first one out invites")
+    recv("PJ|1|lv1|0", "Thalanor-Oakheart")
+    W.advance(4, 0.5)
+    check(#W.invites == n + 1, "auto-join: one invite per patrol")
+    -- Caelith's been out longer (and wants in): she leads, not me.
+    live("lv2", "caelith shade", "Caelith-Shade", mySince - 600)
+    recv("PJ|1|lv2|0", "Caelith-Shade")
+    live("lv3", "velanya dawnleaf", "Velanya-Dawnleaf", mySince + 120)
+    recv("PJ|1|lv3|0", "Velanya-Dawnleaf")
+    W.advance(4, 0.5)
+    check(not P.ShouldInvite("velanya dawnleaf"), "auto-join: the earliest out leads, not me")
+    -- In a group: the leader invites; anyone else doesn't.
+    W.group = { "caelith shade" }
+    check(not P.ShouldInvite("velanya dawnleaf"), "auto-join: grouped, not leader: no invite")
+    W.leader = true
+    check(P.ShouldInvite("velanya dawnleaf"), "auto-join: grouped and leading: invite")
+    check(not P.ShouldInvite("caelith shade"), "auto-join: not someone already in the group")
+    -- Accepting: from someone on patrol, while I'm on patrol with the box ticked.
+    local a = W.accepted
+    W.fire("PARTY_INVITE_REQUEST", "Thalanor-Oakheart")
+    check(W.accepted == a + 1, "auto-join: an invite from a patroller is accepted")
+    W.fire("PARTY_INVITE_REQUEST", "Nobody-Here")
+    check(W.accepted == a + 1, "auto-join: not from someone who isn't on patrol")
+    ns.db.patrolAutoJoin = false
+    W.fire("PARTY_INVITE_REQUEST", "Thalanor-Oakheart")
+    check(W.accepted == a + 1 and not P.ShouldInvite("velanya dawnleaf"), "auto-join: box off, nothing automatic")
+    ns.db.patrolAutoJoin = true
+    P.End()
+    W.group, W.leader = {}, false
+    W.map, W.pos = nil, nil
+    W.advance(1, 0.5)
+end
+
 local errs = {}
 for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))

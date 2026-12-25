@@ -523,6 +523,99 @@ function Patrols.Where(key)
 end
 
 ---------------------------------------------------------------------------
+-- Auto-join: patrollers with the box ticked end up in one group.
+-- PJ|1|sid|grouped    "I'm on patrol, invite me" (on Start, and when I join
+--                     or leave a group while out); grouped: 1 if I'm in one.
+-- Who invites a newcomer: the leader of a group with a patroller in it (an
+-- assist, if its leader isn't a patroller with the addon). If no patroller
+-- is grouped, the first one out (box ticked) leads: invites, and the group
+-- forms around them. A newcomer accepts an invite from anyone on patrol.
+-- Leaving the group never ends a patrol (layers: some leave to hop).
+---------------------------------------------------------------------------
+local joinState = {}        -- key -> { sid, grouped, at (GetTime) }
+local invitedFor = {}       -- session id -> true (one invite each)
+local lastGrouped
+
+local function autoJoin() return ns.db.patrolAutoJoin ~= false end
+local function grouped() return (ns.try(GetNumGroupMembers) or 0) > 0 end
+
+local function sendJoin()
+    local s = mine()
+    if not (s and autoJoin()) then return end
+    lastGrouped = grouped()
+    ns.Comm.Send({ "PJ", ns.Comm.PROTO, s.sid, lastGrouped and 1 or 0 }, "GUILD")
+end
+Patrols.SendJoin = sendJoin
+
+local function outBy()
+    local by = {}
+    for _, s in ipairs(Patrols.OutNow()) do by[s.who] = s end
+    return by
+end
+
+-- Should my client invite `key` (a patroller who wants in)? Pure, for tests.
+function Patrols.ShouldInvite(key)
+    local s = mine()
+    if not (s and autoJoin()) or key == ns.meKey then return false end
+    local out = outBy()
+    if not out[key] then return false end
+    local inGroup = ns.Alert and ns.Alert.GroupKeys and ns.Alert.GroupKeys() or {}
+    if inGroup[key] then return false end
+    if grouped() then
+        if ns.try(UnitIsGroupLeader, "player") == true then return true end
+        if ns.try(IsInRaid) == true and ns.try(UnitIsGroupAssistant, "player") == true then
+            -- (an assist: only if the leader isn't a patroller who'd do it)
+            local lead
+            for i = 1, ns.try(GetNumGroupMembers) or 0 do
+                if ns.try(UnitIsGroupLeader, "raid" .. i) == true then lead = ns.unitKey("raid" .. i) end
+            end
+            return not (lead and out[lead] and joinState[lead])
+        end
+        return false
+    end
+    -- Nobody's group to join: the first one out (box ticked, not grouped) leads.
+    for k, o in pairs(out) do
+        local j = joinState[k]
+        if k ~= key and k ~= ns.meKey and j and j.sid == o.sid then
+            if j.grouped then return false end
+            if o.since < s.since or (o.since == s.since and k < ns.meKey) then return false end
+        end
+    end
+    return true
+end
+
+local function onPJ(f, sender, key)
+    local sid, g = f[3], f[4] == "1"
+    if not key or type(sid) ~= "string" then return end
+    joinState[key] = { sid = sid, grouped = g, at = ns.now() }
+    if g or invitedFor[sid] then return end
+    -- (a moment's wait: the leader's client goes first if it's quicker,
+    -- and a live event sent just before has time to arrive)
+    ns.after(1 + math.random() * 1.5, function()
+        if invitedFor[sid] or not Patrols.ShouldInvite(key) then return end
+        local m = ns.Roster.Get(key)
+        local address = m and m.address or ns.address(sender)
+        if not address then return end
+        invitedFor[sid] = true
+        if ns.Alert and ns.Alert.Invite then ns.Alert.Invite({ key = key, address = address }) end
+    end, "patrol invite")
+end
+
+-- An invite from someone on patrol, while I'm on patrol with the box ticked.
+local function onInvite(name)
+    if not (mine() and autoJoin()) then return end
+    local key = ns.key(name)
+    if not (key and outBy()[key]) then return end
+    pcall(AcceptGroup)
+    -- (the game's invite box is left to the game: StaticPopup_Hide taints)
+end
+
+local function onGroupChanged()
+    if not (mine() and autoJoin()) then return end
+    if grouped() ~= lastGrouped then sendJoin() end
+end
+
+---------------------------------------------------------------------------
 -- Messages
 ---------------------------------------------------------------------------
 local function decode(f)
@@ -591,10 +684,16 @@ ns.onLogin(function()
     ns.Comm.handlers.PE = onPE
     ns.Comm.handlers.PEQ = onPEQ
     ns.Comm.handlers.PZ = onPZ
+    ns.Comm.handlers.PJ = onPJ
+    ns:On("PARTY_INVITE_REQUEST", onInvite)
+    ns:On("GROUP_ROSTER_UPDATE", onGroupChanged)
     for _, ev in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
         ns:On(ev, function() sendWhere() end)
     end
-    ns.listen("PATROL_STATE", function(k) if k == "start" or k == "resume" then sendWhere(true) end end)
+    ns.listen("PATROL_STATE", function(k)
+        if k == "start" or k == "resume" then sendWhere(true) end
+        if k == "start" then sendJoin() end
+    end)
     store()
     resumeAfterLogin()
     ns:On("PLAYER_LOGOUT", onLogout)
