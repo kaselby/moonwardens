@@ -1873,6 +1873,69 @@ do
     W.map, W.pos = nil, nil
 end
 
+-- The Patrols tab, the tracker, "Still on patrol?", reminders
+do
+    local P, PUI = ns.Patrols, ns.PatrolsUI
+    local function kindOf(d, b, who)
+        for _, e in ipairs((PUI.DayBlocks(d))[b] or {}) do if e.who == who then return e.kind end end
+    end
+    ns.ToggleWindow(3)
+    check(MoonwardensFrame.current == 3, "patrols: the tab opens (our window, in the mock)")
+    -- (to the start of a half hour, then out)
+    local t0 = GetServerTime()
+    W.advance(P.BlockStart(P.BlockOf(t0) + 1) - t0 + 30, 5)
+    W.map, W.pos = 1440, { 0.6, 0.5 }
+    P.Start()
+    W.advance(2, 0.5)
+    local tf = PUI.Tracker.Frame()
+    check(tf and tf:IsShown(), "patrols: the tracker shows while I'm out")
+    local t = GetServerTime()
+    local d, b = P.DayOf(t), P.BlockOf(t)
+    check(kindOf(d, b, ns.meKey) == "out", "patrols: I'm 'out now' in this half hour")
+    W.advance(1000, 2)
+    check(kindOf(d, b, ns.meKey) == "out", "patrols: still out (the live row wins over counted)")
+    -- Leave: paused, then the box.
+    W.map = 1439
+    W.advance(320, 2)
+    local ask = PUI.AskFrame()
+    check(ask and ask:IsShown() and ask.kind == "still", "patrols: Still on patrol? shows after 5 minutes away")
+    ask.yes:GetScript("OnClick")(ask.yes)
+    check(P.Session() and not P.Session().asked and not ask:IsShown(), "patrols: I'm heading back keeps it")
+    W.advance(320, 2)
+    check(ask:IsShown(), "patrols: asked again after another 5 minutes")
+    local pausedAt = P.Session().paused
+    ask.no:GetScript("OnClick")(ask.no)
+    check(not P.Session(), "patrols: End Patrol ends it")
+    W.advance(2, 0.5)
+    check(not tf:IsShown(), "patrols: the tracker goes when the patrol ends")
+    check(kindOf(d, b, ns.meKey) == "done", "patrols: the half hour I was out counts (solid)")
+    local last = P.Events()[#P.Events()]
+    check(last.kind == "end" and last.to == pausedAt, "patrols: ended when I left")
+    -- A sign-up ahead: dashed; the chat line 10 minutes before; the box at the start.
+    t = GetServerTime()
+    local nb = P.BlockOf(t) + 2
+    local sg = P.SignUp(P.BlockStart(nb), P.BlockStart(nb + 1))
+    check(sg and kindOf(P.DayOf(sg.from), nb, ns.meKey) == "plan", "patrols: a sign-up shows dashed (plan)")
+    local from = #W.prints
+    W.advance(sg.from - GetServerTime() - 590, 5)
+    check(table.concat(W.prints, "\n", from + 1):find("your patrol starts at", 1, true), "patrols: a chat line 10 minutes before")
+    W.advance(610, 5)
+    check(ask:IsShown() and ask.kind == "remind", "patrols: the reminder box at the start")
+    ask.no:GetScript("OnClick")(ask.no)
+    W.advance(1900, 10)
+    check(kindOf(P.DayOf(sg.from), nb, ns.meKey) == "noshow", "patrols: signed up and never came (faded)")
+    -- An alt on this account doesn't take over the main's patrol.
+    W.map = 1440
+    P.Start()
+    local main = ns.meKey
+    ns.meKey = "someone else"
+    check(P.Session() == nil, "patrols: the session is per character")
+    ns.meKey = main
+    P.End()
+    W.map, W.pos = nil, nil
+    W.advance(1, 0.5)
+end
+
 local errs = {}
 for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))

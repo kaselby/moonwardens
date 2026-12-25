@@ -29,6 +29,7 @@ Hunt.lua
 Captures.lua
 Leaders.lua
 BadgesUI.lua
+PatrolsUI.lua
 BadgeChest.lua
 OfficerUI.lua
 GuildTabs.lua

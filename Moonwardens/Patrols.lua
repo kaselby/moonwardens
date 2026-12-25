@@ -349,13 +349,17 @@ end
 -- My patrol (the session). db.char.patrol carries it over a reload:
 -- { sid, since, seg (a stretch out started), paused (when it paused) }.
 ---------------------------------------------------------------------------
-local function mine()
+-- (MoonwardensDB is account-wide: kept per character, so an alt logging in
+-- never takes over a main's patrol)
+local function sessions()
     ns.db.char = ns.db.char or {}
+    if type(ns.db.char.patrol) ~= "table" or ns.db.char.patrol.sid then ns.db.char.patrol = {} end
     return ns.db.char.patrol
 end
+local function mine() return ns.meKey and sessions()[ns.meKey] end
 function Patrols.Session() return mine() end
 
-local function setMine(s) ns.db.char = ns.db.char or {}; ns.db.char.patrol = s end
+local function setMine(s) if ns.meKey then sessions()[ns.meKey] = s end end
 
 local function inZone()
     local m = ns.Position and ns.Position.ReadMine and ns.Position.ReadMine()
@@ -466,6 +470,59 @@ local function resumeAfterLogin()
 end
 
 ---------------------------------------------------------------------------
+-- Where patrollers are: the game's own subzone name, sent by a patroller's
+-- client as it changes (PZ|1|subzone), for "Out on patrol now".
+---------------------------------------------------------------------------
+local where = {}            -- key -> { text, at (GetTime) }
+local WHERE_EVERY = 20      -- at most this often
+local lastWhere, whereAt, whereQueued = nil, -100, false
+
+local function subzone()
+    local t = ns.try(GetSubZoneText)
+    if type(t) ~= "string" or t == "" then t = ns.try(GetZoneText) end
+    return type(t) == "string" and t ~= "" and clean(t, 40) or nil
+end
+
+local function sendWhere(force)
+    if not mine() or ns.Position.ReadMine() ~= Patrols.MAP then return end
+    local t = subzone()
+    if not t or (t == lastWhere and not force) then return end
+    if ns.now() - whereAt < WHERE_EVERY then
+        if not whereQueued then
+            whereQueued = true
+            ns.after(WHERE_EVERY - (ns.now() - whereAt) + 0.1, function() whereQueued = false; sendWhere() end, "patrol where")
+        end
+        return
+    end
+    lastWhere, whereAt = t, ns.now()
+    where[ns.meKey] = { text = t, at = ns.now() }
+    ns.Comm.Send({ "PZ", ns.Comm.PROTO, t }, "GUILD")
+end
+Patrols.SendWhere = sendWhere
+
+local function onPZ(f, sender, key)
+    local t = f[3]
+    if not key or type(t) ~= "string" or t == "" then return end
+    where[key] = { text = clean(t, 40), at = ns.now() }
+    ns.fire("PATROL_WHERE", key)
+end
+
+-- Where a patroller is: their subzone (heard in the last 15 min), else
+-- "Ashenvale" if the guild map has them there; "away" if it has them elsewhere.
+function Patrols.Where(key)
+    if key == ns.meKey and mine() then
+        if ns.Position.ReadMine() == Patrols.MAP then return subzone() end
+        return "away", true
+    end
+    local w = where[key]
+    local g = ns.Position.Get(key)
+    if g and g.map and g.map ~= Patrols.MAP then return "away", true end
+    if w and ns.now() - w.at < LIVE_FOR then return w.text end
+    if g and g.map == Patrols.MAP then return "Ashenvale" end
+    return nil
+end
+
+---------------------------------------------------------------------------
 -- Messages
 ---------------------------------------------------------------------------
 local function decode(f)
@@ -533,6 +590,11 @@ end
 ns.onLogin(function()
     ns.Comm.handlers.PE = onPE
     ns.Comm.handlers.PEQ = onPEQ
+    ns.Comm.handlers.PZ = onPZ
+    for _, ev in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
+        ns:On(ev, function() sendWhere() end)
+    end
+    ns.listen("PATROL_STATE", function(k) if k == "start" or k == "resume" then sendWhere(true) end end)
     store()
     resumeAfterLogin()
     ns:On("PLAYER_LOGOUT", onLogout)

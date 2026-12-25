@@ -8,7 +8,7 @@ local _, ns = ...
 local UI = {}
 ns.UI = UI
 
-local WIDTH, HEIGHT = 560, 470
+local WIDTH, HEIGHT = 560, 540   -- (tall enough for every setting)
 local win
 local pages = {}   -- index -> { label, build, refresh, guild, frame }
 UI.pages = pages
@@ -187,6 +187,9 @@ UI.SETTINGS = {
     { "autoRaid", "Convert to a raid when the party is full" },
     { "autoAccept", "Accept the invite when I respond to an alert" },
     { "sound", "Play a sound for alerts" },
+    { "Patrols" },
+    { "patrolTracker", "Show the patrol tracker by the minimap" },
+    { "patrolAutoJoin", "Join the patrol group automatically when I start a patrol" },
     { "Map" },
     { "worldDots", "Show guildies on the world map" },
     -- (layers off for now, ns.LAYERS: their two settings hidden)
