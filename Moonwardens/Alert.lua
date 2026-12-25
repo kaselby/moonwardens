@@ -194,8 +194,10 @@ end
 
 local function publish(kind, t)
     t.id, t.kind, t.at, t.who = newId(), kind, now(), ns.meKey
+    local r = t.ref and store()[t.ref]
+    if r and r.preview then t.preview = true end      -- (a preview stays on this client)
     add(t)
-    ns.Comm.Send(fields(t), "GUILD")
+    if not t.preview then ns.Comm.Send(fields(t), "GUILD") end
     return t
 end
 
@@ -339,8 +341,11 @@ end
 
 function Alert.End(id)
     local s = id and Alert.State(id) or Alert.Mine()
+    if not s then
+        for _, c in ipairs(Alert.Open()) do if store()[c.id].preview then s = c; break end end
+    end
     if not (s and s.open) then return nil, "no open call to end." end
-    if not (s.mine or isOfficer(ns.meKey)) then return nil, "only its raiser or an officer can end a call." end
+    if not (s.mine or isOfficer(ns.meKey) or store()[s.id].preview) then return nil, "only its raiser or an officer can end a call." end
     publish("end", { ref = s.id })
     ns.fire("ALERT_VIEW")
     return true
@@ -535,7 +540,7 @@ end
 
 local function newest()
     local t = 0
-    for _, e in pairs(store()) do if e.at > t then t = e.at end end
+    for _, e in pairs(store()) do if e.at > t and not e.preview then t = e.at end end
     return t
 end
 
@@ -544,7 +549,7 @@ local function onAEQ(f, sender, key)
     local list = ns.Patrols and ns.Patrols.Repliers and ns.Patrols.Repliers(key) or {}
     if list[1] ~= ns.meKey then return end
     local out = {}
-    for _, e in pairs(store()) do if e.at > since then out[#out + 1] = e end end
+    for _, e in pairs(store()) do if e.at > since and not e.preview then out[#out + 1] = e end end
     table.sort(out, function(a, b) return a.at > b.at end)
     local to = ns.address(sender)
     if not to then return end
@@ -561,12 +566,51 @@ end
 
 function Alert.Stats()
     local n = 0
-    for _ in pairs(store()) do n = n + 1 end
+    for _, e in pairs(store()) do if not e.preview then n = n + 1 end end
     return n
 end
 
+---------------------------------------------------------------------------
+-- Previews (/mw test alert): a made-up call, on this client only - never
+-- sent, never in a catch-up, gone at the next login. To see each level's
+-- look without a second guildie.
+---------------------------------------------------------------------------
+local PREVIEW = {
+    ["1"] = { level = 1, need = 60, note = "Horde 60 rogue at the Astranaar flight path" },
+    ["2"] = { level = 2, note = "Horde raid group hitting Astranaar, about 10" },
+    ["3"] = { level = 3, note = "Astranaar is under attack: everyone, come now" },
+    request = { level = 2, note = "Horde raid group hitting Astranaar, about 10", ask = true },
+}
+function Alert.Preview(which)
+    local p = PREVIEW[which or ""]
+    if not p then return nil, "/mw test alert 1, 2, 3 or request" end
+    local t = now()
+    local map, x, y = ns.Position.ReadMine()
+    local r = { id = newId(), kind = "raise", at = t, who = "saelira moonwhisper", level = p.level, need = p.need or 0,
+        map = map, x = x and math.min(0.99, x + 0.03), y = y, place = "Astranaar", note = p.note, preview = true }
+    add(r)
+    if p.level > 1 and not p.ask then
+        add({ id = newId(), kind = "approve", at = t, who = "ilyanthe dawnstar", ref = r.id, level = p.level, preview = true })
+        for _, k in ipairs({ "thalion starsong", "miriel duskwhisper" }) do
+            add({ id = newId(), kind = "respond", at = t, who = k, ref = r.id, preview = true })
+        end
+    end
+    ns.after(p.level == 1 and 90 or 120, function()
+        local st = Alert.State(r.id)
+        if st and st.open then add({ id = newId(), kind = "end", at = now(), who = r.who, ref = r.id, preview = true }); ns.fire("ALERT_VIEW") end
+    end, "preview end")
+    ns.fire("ALERT_VIEW")
+    if p.ask and not isOfficer(ns.meKey) then return true, "only officers see the request card; you'll see nothing until an officer would approve it." end
+    return true, "a preview call from a made-up guildie, on your screen only. It ends by itself in a minute or two (or /mw alert end)."
+end
+
+ns.tests.alert = { usage = "1 | 2 | 3 | request", help = "preview a call's look (on your screen only)", fn = function(arg)
+    local _, msg = Alert.Preview((arg or ""):lower())
+    ns.print(msg)
+end }
+
 ns.onLogin(function()
-    store()
+    for id, e in pairs(store()) do if e.preview then store()[id] = nil end end
     ns.Comm.handlers.AE = onAE
     ns.Comm.handlers.AEQ = onAEQ
     ns:On("PARTY_INVITE_REQUEST", onPartyInvite)

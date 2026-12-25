@@ -653,6 +653,27 @@ local before = A.Stats()
 check(before >= 30, "everything is in the record: " .. before)
 W.fire("CHAT_MSG_ADDON", "MWG1", "AE|1|old1|raise|1600000000|velanya dawnleaf||1|0|1440|0.5|0.5|x|old", "WHISPER", "Thalanor-Oakheart")
 check(A.Find("old1") and A.State("old1").status == "expired", "a catch-up's old call is kept, not shown")
+-- Previews: on this client only
+local nSent = #W.sent
+local stBefore = A.Stats()
+SlashCmdList.MOONWARDENS("test alert 1")
+W.advance(0.6)
+check(F().card:IsShown() and F().card.tag:GetText():find("Saelira Moonwhisper", 1, true), "preview: a level 1 card")
+F().card.respond:GetScript("OnClick")(F().card.respond)
+SlashCmdList.MOONWARDENS("alert end")
+W.advance(0.6)
+SlashCmdList.MOONWARDENS("test alert 3")
+W.advance(0.6)
+check(F().banner:IsShown() and F().banner.sub:GetText():find("Ilyanthe Dawnstar", 1, true) and F().glow:IsShown(), "preview: level 3 banner, glow")
+SlashCmdList.MOONWARDENS("test alert request")
+W.advance(0.6)
+check(F().officer:IsShown(), "preview: the request card")
+F().officer.approve:GetScript("OnClick")(F().officer.approve)
+W.advance(121)
+check(not F().banner:IsShown() and not F().bar:IsShown() and not F().officer:IsShown(), "previews end by themselves")
+local leaked = false
+for i = nSent + 1, #W.sent do if W.sent[i].m:match("^AE|") then leaked = true end end
+check(not leaked and A.Stats() == stBefore, "previews never sent, not counted in the record")
 check(io.open("Moonwardens/Bindings.xml"):read("*a"):find("Moonwardens.Alert.Respond()", 1, true), "keybinds file")
 check(A.Direction(1, 0) == "east" and A.Direction(0, -1) == "north" and A.Direction(-1, 1) == "southwest", "compass")
 
