@@ -2267,6 +2267,30 @@ do
     PM.Debug()["fenrok gorehowl"] = nil
     W.pos = keepPos
 
+    -- Dead (12-26): a target I kill is sent dead, stays where it fell, gets its own skull spot
+    W.unitNames.target = "Brakk Skullsplit"; W.players.target = { faction = "Horde", class = "ROGUE", level = 60 }
+    W.pos = { 0.30, 0.30 }
+    W.fire("PLAYER_TARGET_CHANGED"); W.advance(3)
+    local nD = countSent("S")
+    W.players.target.dead = true
+    W.advance(6)
+    local br = PM.Debug()["brakk skullsplit"]
+    check(br and br.dead and countSent("S") == nD + 1 and lastSent("S").m:find("Brakk-Skullsplit:ROGUE:60:D", 1, true),
+        "dead: my dead target is sent at once, marked D (" .. tostring(lastSent("S") and lastSent("S").m) .. ")")
+    W.pos = { 0.30, 0.34 }; W.advance(6)
+    check(math.abs(PM.Debug()["brakk skullsplit"].y - 0.30) < 1e-6 and countSent("S") == nD + 1, "dead: the corpse stays where it fell")
+    local dg
+    for _, g in ipairs(PM.Groups()) do if g.dead then dg = g end end
+    check(dg and #dg.list == 1 and not dg.trail, "dead: a spot of its own, no trail")
+    W.unitNames.target, W.players.target = nil, nil
+    PM.Debug()["brakk skullsplit"] = nil
+    recv("S|1|1440|0.3000|0.3000|Vrog-Ashmane:TAUREN:55:D", "Thalanor-Oakheart")
+    check(PM.Debug()["vrog ashmane"] and PM.Debug()["vrog ashmane"].dead, "dead: a guildie's D stored dead")
+    recv("S|1|1440|0.3100|0.3000|Vrog-Ashmane:TAUREN:55", "Thalanor-Oakheart")
+    check(not PM.Debug()["vrog ashmane"].dead, "dead: seen alive again, alive")
+    PM.Debug()["vrog ashmane"] = nil
+    W.pos = keepPos
+
     -- Grouped: one pin per spot
     local groups = PM.Groups()
     table.sort(groups, function(a, b) return #a.list > #b.list end)
@@ -2348,6 +2372,14 @@ do
     check(mpin.icon:IsShown() and mpin.icon._tc and math.abs(mpin.icon._tc[1] - 0.265) < 0.01 and mpin.count._text == "",
         "sighting pin: one player shows the class icon")
     check(not big.icon:IsShown() and big.count._text == 21, "sighting pin: a group shows the count, no icon")
+    recv("S|1|1440|0.8000|0.8000|Vrog-Ashmane:TAUREN:55:D", "Thalanor-Oakheart")
+    W.advance(1, 0.25)
+    local dpin
+    for _, f in ipairs(PW.pins) do if f:IsShown() and f.item and f.item.dead then dpin = f end end
+    check(dpin and dpin.icon:IsShown() and dpin.icon._tex and dpin.icon._tex:find("RaidTargetingIcon_8", 1, true), "sighting pin: a dead one shows a skull")
+    PM.Debug()["vrog ashmane"] = nil
+    W.advance(1, 0.25)
+    check(big.icon._tex == nil or not big.icon._tex:find("RaidTargeting", 1, true), "sighting pin: live pins keep the class texture")
 
     -- Trails: a guildie follows Drog south; a line through where he was, arrow past the pin
     local function shownLines() local n = 0; for _, sg in ipairs(PW.lines) do if sg.ln:IsShown() then n = n + 1 end end return n end

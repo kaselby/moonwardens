@@ -10,7 +10,7 @@
 -- or mouseover while I'm in Ashenvale. The position is MINE when I saw them
 -- (the game gives no enemy positions), so a sighting means "within nameplate
 -- range of here". Shared with the guild, a few names per message:
---   S|1|map|x|y|Name-Surname:CLASS:level,...
+--   S|1|map|x|y|Name-Surname:CLASS:level[:D],...   (D: dead)
 -- Each player is sent at most once a minute, and not while a guildie
 -- reported them in the last 30 s. Kept 30 min, drawn for 15, fading with
 -- age, one pin per spot. Recorded and shared whether or not the mode is on.
@@ -21,6 +21,11 @@
 -- an arrowhead past the pin, the way they were going (Kira, 12-26). Kept
 -- readable when there's a lot of Horde: trails only for spots seen in the last
 -- TRAIL_AGE, at most MAX_TRAILS of them, each cut to TRAIL_AGE / TRAIL_POINTS.
+--
+-- Dead (Kira, 12-26): a dead one (a target I just killed, or a guildie's
+-- report) is a pin of its own with a skull, no trail; the corpse stays where
+-- it fell. Seen alive again, they're alive. (0.9.1 clients drop ":D" entries:
+-- the pattern there ends at the level.)
 local _, ns = ...
 local PM = {}
 ns.PatrolMode = PM
@@ -46,6 +51,7 @@ local MEDIA = "Interface\\AddOns\\Moonwardens\\media\\"
 local CIRCLE = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMaskSmall"
 local QUEST_ICON = "Interface\\GossipFrame\\AvailableQuestIcon"
 local CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES"
+local SKULL = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
 local MARK_SIZE, QUEST_SIZE, PIN_SIZE, ARROW_SIZE = 20, 18, 15, 10
 local RED = { 1, 0.16, 0.06 }
 local FILL_STRIPS = 40
@@ -150,10 +156,10 @@ function PM.Groups()
     for _, r in ipairs(PM.Recent(SHOW, ASHENVALE)) do
         local home
         for _, g in ipairs(groups) do
-            if yards(g.x, g.y, r.x, r.y) <= GROUP then home = g; break end
+            if (g.dead or false) == (r.dead or false) and yards(g.x, g.y, r.x, r.y) <= GROUP then home = g; break end
         end
         if home then home.list[#home.list + 1] = r
-        else groups[#groups + 1] = { x = r.x, y = r.y, at = r.at, list = { r } } end
+        else groups[#groups + 1] = { x = r.x, y = r.y, at = r.at, list = { r }, dead = r.dead } end
     end
     -- each spot's trail: its member with the longest recent one
     local t = now()
@@ -161,7 +167,7 @@ function PM.Groups()
         local best
         for _, r in ipairs(g.list) do
             local tr = r.trail
-            if tr and #tr >= 2 and t - r.at <= TRAIL_AGE and (not best or #tr > #best) then best = tr end
+            if not r.dead and tr and #tr >= 2 and t - r.at <= TRAIL_AGE and (not best or #tr > #best) then best = tr end
         end
         g.trail = best
     end
@@ -183,7 +189,8 @@ function PM.ReadEnemy(unit)
     local level = ns.try(UnitLevel, unit)
     if type(cls) ~= "string" or not ns.readable(cls) then cls = nil end
     if type(level) ~= "number" or not ns.readable(level) then level = nil end
-    return name, cls, level
+    local dead = ns.try(UnitIsDeadOrGhost, unit) == true
+    return name, cls, level, dead
 end
 
 -- Add (x, y) to r's trail: a new point once TRAIL_STEP yards from each of the
@@ -212,25 +219,29 @@ local flush
 local function observe(unit)
     local map, x, y = ns.Position.ReadMine()
     if map ~= ASHENVALE or not (x and y) then return end
-    local name, cls, level = PM.ReadEnemy(unit)
+    local name, cls, level, dead = PM.ReadEnemy(unit)
     if not name then return end
     local key = ns.key(name)
     if not key then return end
     local t = now()
     local r = seen[key] or { key = key }
+    if dead and r.dead and r.by == ns.meKey then return end   -- (a corpse I've reported stays where it fell)
+    local flipped = (dead or false) ~= (r.dead or false)
     r.name, r.cls, r.level = name, cls or r.cls, level or r.level
-    addPoint(r, map, x, y, t)
-    r.map, r.x, r.y, r.at, r.by = map, x, y, t, ns.meKey
+    if dead then r.trail = nil else addPoint(r, map, x, y, t) end
+    r.map, r.x, r.y, r.at, r.by, r.dead = map, x, y, t, ns.meKey, dead or nil
     seen[key] = r
     changed()
     stats.seen = stats.seen + 1
     if ns.db.shareSightings == false then return end
-    if sentAt[key] and t - sentAt[key] < RESEND then
+    if flipped then
+        -- (dead now, or alive again: news, whatever was sent or heard)
+    elseif sentAt[key] and t - sentAt[key] < RESEND then
         -- (a chase: send again once they're well away from where I last said)
         local far = r.sentX and yards(r.sentX, r.sentY, x, y) >= MOVED
         if not (far and t - sentAt[key] >= MOVED_EVERY) then return end
     end
-    if heardAt[key] and t - heardAt[key] < HEARD then return end
+    if not flipped and heardAt[key] and t - heardAt[key] < HEARD then return end
     pending[key] = true
     if not flushing then
         flushing = true
@@ -265,9 +276,9 @@ flush = function()
     local t = now()
     for key in pairs(pending) do
         local r = seen[key]
-        if r and not (heardAt[key] and t - heardAt[key] < HEARD) then
+        if r and (r.dead or not (heardAt[key] and t - heardAt[key] < HEARD)) then
             local cls = r.cls and r.cls:match(CLASS_OK) and r.cls or ""
-            entries[#entries + 1] = ("%s:%s:%s"):format(ns.address(r.name) or key, cls, r.level or "")
+            entries[#entries + 1] = ("%s:%s:%s%s"):format(ns.address(r.name) or key, cls, r.level or "", r.dead and ":D" or "")
             sentAt[key] = t
             r.sentX, r.sentY = x, y
         end
@@ -298,15 +309,15 @@ local function onS(f, sender, senderKey)
     for item in f[6]:gmatch("[^,]+") do
         n = n + 1
         if n > MAX_ENTRIES then break end
-        local name, cls, level = item:match("^([^:]+):([A-Z]*):(%-?%d*)$")
+        local name, cls, level, d = item:match("^([^:]+):([A-Z]*):(%-?%d*):?(D?)$")
         local key = ns.key(name)
         if key and key ~= ns.meKey and not ns.Roster.IsMember(key) then
             local r = seen[key] or { key = key }
             r.name = name:gsub("%-", " ")
             if cls ~= "" then r.cls = cls end
             if tonumber(level) then r.level = tonumber(level) end
-            addPoint(r, map, x, y, t)
-            r.map, r.x, r.y, r.at, r.by = map, x, y, t, senderKey
+            if d == "D" then r.trail = nil else addPoint(r, map, x, y, t) end
+            r.map, r.x, r.y, r.at, r.by, r.dead = map, x, y, t, senderKey, d == "D" or nil
             seen[key] = r
             changed()
             heardAt[key] = t
@@ -348,6 +359,7 @@ local function sightingLines(tt, list, max)
         local cr, cg, cb = ns.classColor(r.cls)
         local lvl = (r.level and r.level > 0) and (LEVEL and (LEVEL .. " ") or "") .. r.level or ""
         local left = r.name .. ((lvl ~= "" or r.cls) and ("  |cffbbbbbb" .. lvl .. (r.cls and (" " .. className(r.cls)) or "") .. "|r") or "")
+        if r.dead then left = left .. "  |cff9d9d9d(" .. (DEAD or "Dead"):lower() .. ")|r" end
         tt:AddDoubleLine(left, ago(t - r.at), cr, cg, cb, GREY[1], GREY[2], GREY[3])
     end
 end
@@ -469,6 +481,16 @@ end
 local function setPin(f, g)
     local one = #g.list == 1 and g.list[1]
     local tc = one and one.cls and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[one.cls]
+    if g.dead then
+        f.icon:SetTexture(SKULL)
+        f.icon:SetTexCoord(0, 1, 0, 1)
+        f.icon:Show()
+        f.count:SetText(#g.list > 1 and #g.list or "")
+        f.count:ClearAllPoints(); f.count:SetPoint("BOTTOMRIGHT", 4, -3)   -- (the skull keeps the middle)
+        return
+    end
+    f.icon:SetTexture(CLASS_ICONS)
+    f.count:ClearAllPoints(); f.count:SetPoint("CENTER", 0, 0)
     if tc then
         local l, r, t, b = tc[1], tc[2], tc[3], tc[4]
         local ix, iy = (r - l) * 0.06, (b - t) * 0.06      -- (in from the icon's own rim)

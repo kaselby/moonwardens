@@ -242,7 +242,7 @@ W.instance = false
 function IsInInstance() if W.instance then return true, "party" end return false, "none" end
 W.combat = false
 function UnitAffectingCombat() return W.combat end
-function UnitIsDeadOrGhost() return false end
+function UnitIsDeadOrGhost(u) local p = W.players[u]; return p and p.dead == true or false end
 function UnitIsDead(u) return W.units[u] ~= nil and W.units[u].dead == true end
 -- Enemy and other players for sightings: W.players[token] = { faction, class, level }
 -- (names in W.unitNames).
