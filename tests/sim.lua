@@ -472,7 +472,24 @@ local my = A.Mine()
 check(my and my.status == "live" and my.level == 1 and my.need == 50, "level 1 is live at once")
 check(F().mine and F().mine:IsShown() and F().mine.title:GetText():find("Your need a hand", 1, true), "my call's panel")
 check(MoonwardensAlertButton.border:IsShown(), "alert button glows while my call is open")
-check(F().mine._point and F().mine._point[2] == Minimap, "my call's panel: placed under the minimap (12-26: never placed while no officer card existed)")
+check(F().mine._point and F().mine._point[2] == MoonwardensAlertAnchor, "my call's panel: placed (12-26: never placed while no officer card existed)")
+do   -- the column: under the minimap in UIParent's terms; top-right when the minimap is hidden (Ellesmere); dragged and kept
+    local hp = MoonwardensAlertAnchor._point
+    check(hp and hp[2] == UIParent and hp[3] == "BOTTOMLEFT", "alert column: under the minimap, on UIParent")
+    Minimap:Hide(); AUI.Update()
+    hp = MoonwardensAlertAnchor._point
+    check(hp[2] == UIParent and hp[3] == "TOPRIGHT", "alert column: minimap hidden (a UI suite): top-right of the screen")
+    Minimap:Show()
+    local keep = MoonwardensAlertAnchor.GetPoint
+    MoonwardensAlertAnchor.GetPoint = function() return "TOPLEFT", UIParent, "TOPLEFT", 300, -200 end
+    F().mine._scripts.OnDragStart(F().mine); F().mine._scripts.OnDragStop(F().mine)
+    MoonwardensAlertAnchor.GetPoint = keep
+    AUI.Update()
+    hp = MoonwardensAlertAnchor._point
+    check(ns.db.alertBoxPos and ns.db.alertBoxPos[3] == 300 and hp[1] == "TOPLEFT" and hp[4] == 300, "alert column: dragging a box moves it, and it's kept")
+    SlashCmdList.MOONWARDENS("alert reset")
+    check(ns.db.alertBoxPos == nil and MoonwardensAlertAnchor._point[3] == "BOTTOMLEFT", "/mw alert reset: back under the minimap")
+end
 check(not (F().card and F().card:IsShown()), "no card for my own call")
 local r0, e0 = A.Raise(1)
 check(not r0 and e0:find("already have a call", 1, true), "one open call at a time")

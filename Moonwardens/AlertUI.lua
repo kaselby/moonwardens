@@ -80,6 +80,25 @@ local function vw(id)
     return view[id]
 end
 
+-- Lay font strings out top to bottom from y (each wraps at its width), the
+-- empty ones skipped. Returns the y under the last.
+local function flow(parent, y, list, gap)
+    for _, fs in ipairs(list) do
+        local txt = fs:GetText()
+        if txt and txt ~= "" then
+            fs:ClearAllPoints()
+            fs:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, y)
+            fs:Show()
+            local h = fs:GetStringHeight()
+            if type(h) ~= "number" or h <= 0 or h > 200 then h = 14 end
+            y = y - h - (gap or 3)
+        else
+            fs:Hide()
+        end
+    end
+    return y
+end
+
 ---------------------------------------------------------------------------
 -- The raise box
 ---------------------------------------------------------------------------
@@ -231,9 +250,53 @@ function AlertUI.SendRaise() sendRaise() end                                    
 ---------------------------------------------------------------------------
 -- The column by the minimap
 ---------------------------------------------------------------------------
+-- The column's anchor: an empty frame on UIParent, where the player dragged
+-- it (db.alertBoxPos) or under the minimap. Dragging any box moves it.
+local holder
+local function placeHolder()
+    if not holder then
+        holder = CreateFrame("Frame", "MoonwardensAlertAnchor", UIParent)
+        holder:SetSize(280, 1)
+        holder:SetMovable(true)
+        holder:SetClampedToScreen(true)
+    end
+    if holder.moving then return end         -- (mid-drag: leave it to the mouse)
+    local pos = ns.db.alertBoxPos
+    if type(pos) == "table" and pos[1] then
+        holder:ClearAllPoints()
+        holder:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else
+        ns.UnderMinimap(holder)
+    end
+end
+
+local function draggable(f)
+    f:EnableMouse(true)
+    f:SetMovable(true)       -- (so StartMoving on the holder is allowed from here)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function()
+        if holder then holder.moving = true; holder:StartMoving() end
+    end)
+    f:SetScript("OnDragStop", function()
+        if not holder then return end
+        holder:StopMovingOrSizing()
+        holder.moving = false
+        local p, _, rp, x, y = holder:GetPoint()
+        if p then ns.db.alertBoxPos = { p, rp, x, y } end
+    end)
+end
+
+function AlertUI.ResetPosition()
+    ns.db.alertBoxPos = nil
+    placeHolder()
+    AlertUI.Update()
+end
+
 local function stack()
+    placeHolder()
+    -- (under the patrol tracker while it's up, unless the column was moved)
     local tracker = _G.MoonwardensPatrolTracker
-    local above = tracker and tracker:IsShown() and tracker or nil
+    local above = not ns.db.alertBoxPos and tracker and tracker:IsShown() and tracker or nil
     -- (by index: ipairs stops at the first nil, and `officer` is nil until an
     -- officer's first request - so for everyone else nothing was ever placed)
     local list = { officer, mine, card }
@@ -242,7 +305,7 @@ local function stack()
         if f and f:IsShown() then
             f:ClearAllPoints()
             if above then f:SetPoint("TOPRIGHT", above, "BOTTOMRIGHT", 0, -6)
-            else f:SetPoint("TOPRIGHT", Minimap or UIParent, "BOTTOMRIGHT", 12, -34) end
+            else f:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0) end
             above = f
         end
     end
@@ -251,6 +314,7 @@ end
 -- An officer's card: the oldest call waiting (not my own).
 local function buildOfficer()
     officer = panel("MoonwardensAlertApprove", UIParent, 280, 128)
+    draggable(officer)
     officer.title = text(officer, "GameFontNormal", GOLD, "LEFT")
     officer.title:SetPoint("TOPLEFT", 12, -10)
     officer.title:SetText("Alert request")
@@ -261,9 +325,10 @@ local function buildOfficer()
     officer.note = text(officer, "GameFontHighlight", nil, "LEFT")
     officer.note:SetPoint("TOPLEFT", 12, -44); officer.note:SetWidth(256)
     officer.where = text(officer, "GameFontHighlightSmall", GREY, "LEFT")
-    officer.where:SetPoint("TOPLEFT", 12, -60)
+    officer.where:SetPoint("TOPLEFT", 12, -60); officer.where:SetWidth(256)
     local as = text(officer, "GameFontHighlightSmall", nil, "LEFT")
     as:SetPoint("TOPLEFT", 12, -80); as:SetText("Send as:")
+    officer.as = as
     officer.lv = {}
     for i = 1, 3 do
         local b = button(officer, tostring(i), 26, function() officer.level = i; AlertUI.Update() end)
@@ -302,12 +367,17 @@ local function updateOfficer(open, t)
     officer.where:SetText(A.Where(s))
     for i, b in ipairs(officer.lv) do b.sel:SetShown(officer.level == i) end
     officer.more:SetText(#waiting > 1 and ("+%d more waiting"):format(#waiting - 1) or "")
+    local y = flow(officer, -28, { officer.who, officer.note, officer.where })
+    officer.as:ClearAllPoints(); officer.as:SetPoint("TOPLEFT", 12, y - 8)
+    officer.more:ClearAllPoints(); officer.more:SetPoint("TOPRIGHT", -12, y - 8)
+    officer:SetHeight(-(y - 8) + 14 + 8 + 30)
     officer:Show()
 end
 
 -- My own call: waiting, who's coming, or how it ended.
 local function buildMine()
     mine = panel("MoonwardensAlertMine", UIParent, 280, 120)
+    draggable(mine)
     mine.title = text(mine, "GameFontNormal", nil, "LEFT")
     mine.title:SetPoint("TOPLEFT", 12, -10); mine.title:SetWidth(256)
     mine.sub = text(mine, "GameFontHighlightSmall", GREY, "LEFT")
@@ -360,7 +430,8 @@ local function updateMine(t)
     if not mine then buildMine() end
     mine.id = s.id
     local name = A.NAMES[s.level]:lower()
-    local y = -46
+    local y
+    local function head() return flow(mine, -10, { mine.title, mine.sub }) - 4 end
     mine.do1, mine.do2 = nil, nil
     if s.status == "waiting" then
         mine.title:SetText(("%s Your %s is waiting for an officer"):format(A.Badge(s.level), name))
@@ -373,7 +444,7 @@ local function updateMine(t)
         mine.title:SetText(("%s Your %s: %s"):format(A.Badge(s.level), name, s.note ~= "" and s.note or A.Where(s)))
         local by = s.approver and s.approver ~= ns.meKey and (" - approved by " .. A.ShortName(s.approver)) or ""
         mine.sub:SetText(("%d coming%s - %s left"):format(#s.order, by, clock(s.expires - t)))
-        y = mineRows(s, y)
+        y = mineRows(s, head())
         mine.b1:SetText("Invite all"); mine.do1 = A.InviteAll
         mine.b2:SetText("End call"); mine.do2 = function() A.End(s.id) end
     else
@@ -388,6 +459,7 @@ local function updateMine(t)
         mine.b2:SetText("Dismiss"); mine.do2 = function() dismissed[s.id] = true; AlertUI.Update() end
         for _, r in ipairs(mine.rows) do r.name:Hide(); r.info:Hide() end
     end
+    y = y or head()
     mine:SetHeight(-y + 40)
     mine:Show()
 end
@@ -395,7 +467,7 @@ end
 -- A level 1 call's card.
 local function buildCard()
     card = panel("MoonwardensAlertCard", UIParent, 270, 92)
-    card:EnableMouse(true)
+    draggable(card)
     card.tag = text(card, "GameFontNormalSmall", nil, "LEFT")
     card.tag:SetPoint("TOPLEFT", 12, -10)
     card.age = text(card, "GameFontHighlightSmall", GREY, "RIGHT")
@@ -403,7 +475,7 @@ local function buildCard()
     card.note = text(card, "GameFontHighlight", nil, "LEFT")
     card.note:SetPoint("TOPLEFT", 12, -28); card.note:SetWidth(246)
     card.where = text(card, "GameFontHighlightSmall", GREY, "LEFT")
-    card.where:SetPoint("BOTTOMLEFT", 12, 14)
+    card.where:SetPoint("TOPLEFT", 12, -46); card.where:SetWidth(246)
     card.respond = button(card, "Respond", 80, function() A.Respond(card.id) end)
     card.respond:SetPoint("BOTTOMRIGHT", -10, 10)
     card:SetScript("OnEnter", function(self) self.hover = true end)
@@ -433,6 +505,8 @@ local function updateCard(open, t)
     card.note:SetText(s.note ~= "" and s.note or "Needs a hand")
     local need = (s.need or 0) > 0 and (s.need == 60 and " - needs a 60" or (" - needs %d+"):format(s.need)) or ""
     card.where:SetText(A.Where(s) .. need)
+    local y = flow(card, -28, { card.note, card.where })
+    card:SetHeight(-y + 6 + 20 + 10)        -- (the Respond button under the text)
     local left = CARD_TIME - (ns.now() - v.cardAt)
     card:SetAlpha(card.hover and 1 or (left < 2 and math.max(0, left / 2) or 1))
     card:Show()

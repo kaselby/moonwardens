@@ -1088,7 +1088,7 @@ local function buildTracker()
     if type(pos) == "table" and pos[1] then
         tf:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
     else
-        tf:SetPoint("TOPRIGHT", Minimap or UIParent, "BOTTOMRIGHT", 12, -34)
+        ns.UnderMinimap(tf)
     end
     tf:SetScript("OnDragStart", tf.StartMoving)
     tf:SetScript("OnDragStop", function(self)

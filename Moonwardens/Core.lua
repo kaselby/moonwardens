@@ -183,6 +183,22 @@ function ns.fire(name, ...)
     for i = 1, #l do l[i](...) end
 end
 
+-- Put `f` (a child of UIParent) just under the minimap's bottom-right, in
+-- UIParent's terms - not anchored TO the Minimap, which UI suites (Ellesmere,
+-- 12-26) hide or replace. No usable minimap: the screen's top-right.
+function ns.UnderMinimap(f, dx, dy)
+    f:ClearAllPoints()
+    local mm = Minimap
+    local ok, r, b, ms = pcall(function() return mm:GetRight(), mm:GetBottom(), mm:GetEffectiveScale() end)
+    local us = UIParent:GetEffectiveScale()
+    if ok and r and b and ms and us and us > 0 and mm:IsVisible() then
+        local k = ms / us
+        f:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r * k + (dx or 12), b * k + (dy or -34))
+    else
+        f:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -240)
+    end
+end
+
 function ns.classColor(classFile)
     local c = classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]
     if c then return c.r, c.g, c.b end

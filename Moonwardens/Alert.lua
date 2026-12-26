@@ -644,13 +644,16 @@ local function history(n)
     end
 end
 
-ns.slash.alert = { help = "raise an alert (opens the box); /mw alert end | history", fn = function(rest)
+ns.slash.alert = { help = "raise an alert (opens the box); /mw alert end | history | reset (puts the alert boxes back)", fn = function(rest)
     local arg = (rest or ""):lower():match("%S+") or ""
     if arg == "end" then
         local ok, why = Alert.End()
         ns.print(ok and "call ended." or why)
     elseif arg == "history" then
         history(10)
+    elseif arg == "reset" then
+        if ns.AlertUI then ns.AlertUI.ResetPosition() end
+        ns.print("alert boxes back under the minimap.")
     else
         Alert.Send()
     end
