@@ -731,7 +731,7 @@ function AlertUI.Frames() return { raise = raise, officer = officer, mine = mine
 
 ---------------------------------------------------------------------------
 -- The alert button: opens the box (or, with a call open, ends nothing: it
--- says what's open). The Horn of Cenarius icon in an action-button frame.
+-- says what's open). The ornate horn icon (INV_Misc_Horn_01) in an action-button frame.
 ---------------------------------------------------------------------------
 local abutton
 local function savePos()
@@ -739,19 +739,8 @@ local function savePos()
     ns.db.alertButtonPos = { p, rp, x, y }
 end
 
--- The Horn of Cenarius (Kira, 12-26): its icon, or the old horn if this
--- client doesn't have that one.
-local function horn()
-    local paths = { "Interface\\Icons\\INV_Misc_Horn_05", "Interface\\Icons\\INV_Misc_Horn_01" }
-    if GetFileIDFromPath then
-        for _, p in ipairs(paths) do
-            local ok, id = pcall(GetFileIDFromPath, p)
-            if ok and id then return p end
-        end
-        return paths[#paths]
-    end
-    return paths[1]
-end
+-- The horn (Kira, 12-26: the ornate one, INV_Misc_Horn_01).
+local function horn() return "Interface\\Icons\\INV_Misc_Horn_01" end
 
 local function buildButton()
     abutton = CreateFrame("Button", "MoonwardensAlertButton", UIParent)
