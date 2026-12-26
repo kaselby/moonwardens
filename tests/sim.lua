@@ -2385,8 +2385,17 @@ do
 end
 
 local errs = {}
-for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
+for _, line in ipairs(W.prints) do if line:find("error", 1, true) and not line:find("/mw errors", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))
+check(next(ns.errorLog) == nil, "/mw errors: nothing caught")
+do
+    ns.guard(function() error("boom") end, "test err")()
+    ns.guard(function() error("boom2") end, "test err")()
+    local np = #W.prints
+    SlashCmdList.MOONWARDENS("errors")
+    local out = table.concat(W.prints, "\n", np + 1)
+    check(ns.errorLog["test err"].n == 2 and out:find("test err (x2", 1, true) and out:find("boom2", 1, true), "/mw errors lists caught errors: " .. out)
+end
 
 print(("%d passed, %d failed"):format(passes, fails))
 if fails == 0 then print("ALL PASS") else os.exit(1) end

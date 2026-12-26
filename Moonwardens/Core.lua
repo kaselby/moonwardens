@@ -120,14 +120,26 @@ end
 local frame = CreateFrame("Frame")
 ns.frame = frame
 local handlers = {}
+-- Every error is kept (label -> count, last message), for /mw errors; each
+-- label's first is printed (up to 10 labels), so one noisy error can't hide
+-- another.
 local errors = 0
+local errorLog = {}
+ns.errorLog = errorLog
 
 function ns.guard(fn, label)
     return function(...)
         local ok, err = pcall(fn, ...)
         if not ok then
-            errors = errors + 1
-            if errors <= 3 then ns.print("|cffff4040error|r " .. tostring(label or "") .. ": " .. tostring(err)) end
+            local l = tostring(label or "?")
+            local e = errorLog[l]
+            if not e then
+                errors = errors + 1
+                e = { n = 0 }
+                errorLog[l] = e
+                if errors <= 10 then ns.print("|cffff4040error|r " .. l .. ": " .. tostring(err)) end
+            end
+            e.n, e.msg, e.at = e.n + 1, tostring(err), time()
         end
     end
 end

@@ -198,6 +198,17 @@ end
 -- /mw version: the version running now (the code's own), the .toc's if it
 -- differs (the game reads it only at launch), the newest out, and the
 -- guildies heard from this session.
+ns.slash.errors = { help = "errors the addon caught this session (for bug reports)", fn = function()
+    local list = {}
+    for l, e in pairs(ns.errorLog or {}) do list[#list + 1] = { l = l, e = e } end
+    table.sort(list, function(a, b) return a.l < b.l end)
+    if #list == 0 then ns.print("no errors this session (v" .. ns.VERSION .. ").") return end
+    ns.print(("v%s, %d kinds of error this session:"):format(ns.VERSION, #list))
+    for _, x in ipairs(list) do
+        ns.print(("  %s (x%d, last %s): %s"):format(x.l, x.e.n, date("%H:%M", x.e.at), x.e.msg))
+    end
+end }
+
 ns.slash.version = { help = "your addon version, and guildies'", fn = function()
     local toc = tocVersion()
     local line = "you: v" .. ns.VERSION
