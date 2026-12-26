@@ -470,7 +470,7 @@ check(am and am.ch == "GUILD" and af[6] == "sanalune silverwind" and af[8] == "1
 check(not MoonwardensAlertRaise:IsShown(), "box closes on send")
 local my = A.Mine()
 check(my and my.status == "live" and my.level == 1 and my.need == 50, "level 1 is live at once")
-check(F().mine and F().mine:IsShown() and F().mine.title:GetText():find("Your need a hand", 1, true), "my call's panel")
+check(F().mine and F().mine:IsShown() and F().mine.title:GetText():find('Your "Need a hand"', 1, true), "my call's panel")
 check(MoonwardensAlertButton.border:IsShown(), "alert button glows while my call is open")
 check(F().mine._point and F().mine._point[2] == MoonwardensAlertAnchor, "my call's panel: placed (12-26: never placed while no officer card existed)")
 do   -- the column: under the minimap in UIParent's terms; top-right when the minimap is hidden (Ellesmere); dragged and kept

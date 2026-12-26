@@ -434,21 +434,21 @@ local function updateMine(t)
     local function head() return flow(mine, -10, { mine.title, mine.sub }) - 4 end
     mine.do1, mine.do2 = nil, nil
     if s.status == "waiting" then
-        mine.title:SetText(("%s Your %s is waiting for an officer"):format(A.Badge(s.level), name))
+        mine.title:SetText(('%s Your "%s" is waiting for an officer'):format(A.Badge(s.level), A.NAMES[s.level]))
         local n = A.OfficersOnline()
         mine.sub:SetText(("%s online - expires in %s"):format(n == 1 and "1 officer" or (n .. " officers"), clock(s.expires - t)))
         mine.b1:SetText("Send as level 1"); mine.do1 = function() A.SendAsOne(s.id) end
         mine.b2:SetText("Cancel"); mine.do2 = function() A.End(s.id) end
         for _, r in ipairs(mine.rows) do r.name:Hide(); r.info:Hide() end
     elseif s.status == "live" then
-        mine.title:SetText(("%s Your %s: %s"):format(A.Badge(s.level), name, s.note ~= "" and s.note or A.Where(s)))
+        mine.title:SetText(('%s Your "%s": %s'):format(A.Badge(s.level), A.NAMES[s.level], s.note ~= "" and s.note or A.Where(s)))
         local by = s.approver and s.approver ~= ns.meKey and (" - approved by " .. A.ShortName(s.approver)) or ""
         mine.sub:SetText(("%d coming%s - %s left"):format(#s.order, by, clock(s.expires - t)))
         y = mineRows(s, head())
         mine.b1:SetText("Invite all"); mine.do1 = A.InviteAll
         mine.b2:SetText("End call"); mine.do2 = function() A.End(s.id) end
     else
-        mine.title:SetText(("%s Your %s"):format(A.Badge(s.asked), A.NAMES[s.asked]:lower()))
+        mine.title:SetText(('%s Your "%s"'):format(A.Badge(s.asked), A.NAMES[s.asked]))
         if s.status == "denied" then
             mine.sub:SetText(("%s turned it down."):format(A.NameOf(s.by)))
             mine.b1:SetText("Raise another"); mine.do1 = function() dismissed[s.id] = true; AlertUI.OpenRaise() end
