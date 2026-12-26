@@ -183,24 +183,6 @@ function ns.fire(name, ...)
     for i = 1, #l do l[i](...) end
 end
 
--- Put `f` (a child of UIParent) just under the minimap's bottom-right, in
--- UIParent's terms. Not anchored TO the Minimap: on some UIs (minimap addons)
--- a frame anchored there got no position at all and was drawn nowhere
--- (Kira, 12-26: the alert box shown, visible, GetLeft() nil). Without a
--- minimap position: the top-right of the screen.
-function ns.UnderMinimap(f, dx, dy)
-    f:ClearAllPoints()
-    local mm = Minimap
-    local r, b = mm and mm.GetRight and mm:GetRight(), mm and mm.GetBottom and mm:GetBottom()
-    local ms, us = mm and mm.GetEffectiveScale and mm:GetEffectiveScale(), UIParent:GetEffectiveScale()
-    if r and b and ms and us and us > 0 and mm:IsVisible() then
-        local k = ms / us
-        f:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r * k + (dx or 12), b * k + (dy or -34))
-    else
-        f:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -240)
-    end
-end
-
 function ns.classColor(classFile)
     local c = classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]
     if c then return c.r, c.g, c.b end

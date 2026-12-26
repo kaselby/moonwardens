@@ -233,13 +233,16 @@ function AlertUI.SendRaise() sendRaise() end                                    
 ---------------------------------------------------------------------------
 local function stack()
     local tracker = _G.MoonwardensPatrolTracker
-    -- (under the tracker only if it really has a place on screen)
-    local above = tracker and tracker:IsShown() and tracker:GetLeft() and tracker or nil
-    for _, f in ipairs({ officer, mine, card }) do
+    local above = tracker and tracker:IsShown() and tracker or nil
+    -- (by index: ipairs stops at the first nil, and `officer` is nil until an
+    -- officer's first request - so for everyone else nothing was ever placed)
+    local list = { officer, mine, card }
+    for i = 1, 3 do
+        local f = list[i]
         if f and f:IsShown() then
             f:ClearAllPoints()
             if above then f:SetPoint("TOPRIGHT", above, "BOTTOMRIGHT", 0, -6)
-            else ns.UnderMinimap(f) end
+            else f:SetPoint("TOPRIGHT", Minimap or UIParent, "BOTTOMRIGHT", 12, -34) end
             above = f
         end
     end
