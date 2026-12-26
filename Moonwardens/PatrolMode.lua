@@ -609,8 +609,9 @@ function PM.BuildButton(parent)
     end
     button = ns.NewFrame("Button", parent)
     button:SetSize(130, 26)
-    -- (top-right: the bottom-left has the coordinates and Overlord's button)
-    button:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, -8)
+    -- (top-right, left of Overlord's marker in the corner: the bottom-left
+    -- has the coordinates and Overlord's button)
+    button:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -56, -8)
     button.bg = button:CreateTexture(nil, "BACKGROUND")
     button.bg:SetAllPoints()
     button.bg:SetColorTexture(0, 0, 0, 0.6)
