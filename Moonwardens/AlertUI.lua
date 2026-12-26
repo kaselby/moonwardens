@@ -537,10 +537,12 @@ local function buildBanner()
     banner.title:SetWidth(620)
     banner.sub = text(banner, "GameFontHighlight", nil, "CENTER")
     banner.sub:SetPoint("TOP", banner.title, "BOTTOM", 0, -5)
-    banner.respond = button(banner, "Respond", 96, function() A.Respond(banner.id) end)
+    banner.respond = button(banner, "Respond", 96, function() vw(banner.id).openAt = nil; A.Respond(banner.id) end)
     banner.respond:SetPoint("TOP", banner, "BOTTOM", -52, 6)
     banner.other = button(banner, "Not now", 96, function()
-        if banner.level == 3 then A.CantCome(banner.id) else vw(banner.id).collapsed = true end
+        local s, v = A.State(banner.id), vw(banner.id)
+        if banner.level == 3 and s and not (s.responders[ns.meKey] or s.cant[ns.meKey]) then A.CantCome(banner.id) end
+        v.collapsed, v.openAt = true, nil
         AlertUI.Update()
     end)
     banner.other:SetPoint("LEFT", banner.respond, "RIGHT", 8, 0)
@@ -560,10 +562,13 @@ local function buildBar()
     bar.line:SetHeight(1); bar.line:SetPoint("BOTTOMLEFT"); bar.line:SetPoint("BOTTOMRIGHT")
     bar.text = text(bar, "GameFontHighlightSmall", nil, "CENTER")
     bar.text:SetPoint("CENTER")
+    bar:RegisterForClicks("LeftButtonUp")
     bar:SetScript("OnClick", function(self)
-        local v = self.id and vw(self.id)
-        if v then v.collapsed, v.bannerAt = false, ns.now() end
-        AlertUI.Update()
+        ns.guard(function()
+            local v = self.id and vw(self.id)
+            if v then v.collapsed, v.bannerAt, v.openAt = false, ns.now(), ns.now() end   -- (opens even once I've answered)
+            AlertUI.Update()
+        end, "alert bar")()
     end)
     bar:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
@@ -621,7 +626,8 @@ local function updateBanner(open, t)
     if not v.bannerAt then v.bannerAt, v.collapsed = ns.now(), true end   -- (not told this session: heard before a reload)
     local answered = s.responders[ns.meKey] or s.cant[ns.meKey]
     local open3 = s.level == 3 and not answered and not v.collapsed
-    local expanded = not v.collapsed and (open3 or (not answered and ns.now() - v.bannerAt < BANNER_TIME))
+    local reopened = v.openAt and ns.now() - v.openAt < BANNER_TIME      -- (clicked open from the bar)
+    local expanded = not v.collapsed and (open3 or reopened or (not answered and ns.now() - v.bannerAt < BANNER_TIME))
     local going = ("|cff20ff20%d going|r"):format(#s.order)
     if expanded then
         if not banner then buildBanner() end
@@ -637,7 +643,7 @@ local function updateBanner(open, t)
         banner.sub:SetText(("%s - raised by %s%s - %s"):format(A.Where(s), colored(s.who), by, going))
         banner.respond:SetText(s.responders[ns.meKey] and "Responded" or "Respond")
         banner.respond:SetEnabled(not s.responders[ns.meKey])
-        banner.other:SetText(s.level == 3 and "Can't come" or "Not now")
+        banner.other:SetText(s.level == 3 and not answered and "Can't come" or "Not now")
         local key = GetBindingKey and GetBindingKey("MOONWARDENS_RESPOND")
         banner.key:SetText(key and ("or press " .. key) or "")
         banner:Show()
@@ -648,6 +654,7 @@ local function updateBanner(open, t)
         colorBanner(bar, s.level)
         local me = s.responders[ns.meKey] and " - you're going" or s.cant[ns.meKey] and " - you can't come" or ""
         bar.text:SetText(("%s %s: %s - %s%s"):format(A.Badge(s.level), A.NAMES[s.level], s.note ~= "" and s.note or A.Where(s), going, me))
+        bar:SetWidth(math.min(520, math.max(240, (bar.text:GetStringWidth() or 400) + 40)))   -- (only as wide as its words)
         bar:Show()
     end
     -- The glow: level 3, for its first 10 s.
