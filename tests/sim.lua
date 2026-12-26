@@ -2298,6 +2298,32 @@ do
     W.map, W.pos = nil, nil
 end
 
+-- The sheet's sign-ups (ScheduleImport.lua)
+do
+    local P = ns.Patrols
+    check(type(ns.SCHEDULE_IMPORT) == "table" and ns.SCHEDULE_IMPORT_AT, "schedule import file loads")
+    local keep = ns.SCHEDULE_IMPORT
+    local t0 = GetServerTime()
+    local h = 3600
+    ns.SCHEDULE_IMPORT = {
+        { "Thalanor Oakheart", t0 + 2 * h, t0 + 4 * h },     -- full name
+        { "caelith", t0 + 5 * h, t0 + 6 * h },               -- first name only
+        { "Velanya Dawnlef", t0 + 7 * h, t0 + 8 * h },       -- one letter off
+        { "Nobody Here", t0 + 2 * h, t0 + 3 * h },           -- not a guildie
+        { "Thalanor Oakheart", t0 - 3 * h, t0 - 2 * h },     -- over: skipped
+    }
+    local n = P.ImportSheet()
+    check(n == 3, "sheet: 3 sign-ups added, got " .. n)
+    local signs = P.Signs(t0, t0 + 9 * h)
+    local by = {}
+    for _, e in ipairs(signs) do by[e.who] = e end
+    check(by["thalanor oakheart"] and by["caelith shade"] and by["velanya dawnleaf"], "sheet: names matched (full, first, near)")
+    check(#P.Unmatched() == 1 and P.Unmatched()[1] == "Nobody Here", "sheet: the unmatched name listed")
+    check(P.ImportSheet() == 0 and #P.Signs(t0, t0 + 9 * h) == #signs, "sheet: a second import adds nothing")
+    check(by["thalanor oakheart"].id:match("^sh%x+$") and #by["thalanor oakheart"].id <= 24, "sheet: a fixed id")
+    ns.SCHEDULE_IMPORT = keep
+end
+
 local errs = {}
 for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))

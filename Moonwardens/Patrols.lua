@@ -709,6 +709,80 @@ function Patrols.AskCatchUp()
     ns.Comm.Send({ "PEQ", ns.Comm.PROTO, since }, "GUILD")
 end
 
+---------------------------------------------------------------------------
+-- The sheet's sign-ups (ScheduleImport.lua, baked by
+-- tools_import_schedule.py): each becomes a sign-up for the guildie it
+-- names, on every client alike - the same id everywhere, so it's one event
+-- however many clients add it, and its guildie can cancel it as their own.
+-- Names are as typed in the sheet: the full name, else a first name only
+-- one guildie has, else a name one letter off only one guildie's.
+---------------------------------------------------------------------------
+local function hash(s)
+    local h = 5381
+    for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+    return h
+end
+
+local function near(a, b)            -- one letter added, dropped or changed
+    if a == b then return true end
+    local la, lb = #a, #b
+    if math.abs(la - lb) > 1 then return false end
+    local i = 1
+    while i <= la and i <= lb and a:sub(i, i) == b:sub(i, i) do i = i + 1 end
+    if la == lb then return a:sub(i + 1) == b:sub(i + 1) end
+    if la > lb then return a:sub(i + 1) == b:sub(i) end
+    return a:sub(i) == b:sub(i + 1)
+end
+
+function Patrols.MatchName(name)
+    local key = ns.key(name)
+    if not key then return nil end
+    if ns.Roster.Get(key) then return key end
+    local first = key:match("^(%S+)$")
+    local found
+    for k in pairs(ns.Roster.All()) do
+        local hit
+        if first then hit = k:match("^(%S+)") == first else hit = near(key, k) end
+        if hit then
+            if found then return nil end   -- (two could be meant: neither)
+            found = k
+        end
+    end
+    return found
+end
+
+local unmatched = {}
+function Patrols.ImportSheet()
+    local list = ns.SCHEDULE_IMPORT
+    if not (list and ns.Roster.Loaded()) then return 0 end
+    local t, n = now(), 0
+    unmatched = {}
+    for _, row in ipairs(list) do
+        local name, from, to = row[1], row[2], row[3]
+        if to > t then
+            local id = ("sh%x%08x"):format(from, hash(name))
+            local who = Patrols.MatchName(name)
+            if not who then
+                unmatched[name] = true
+            elseif not store()[id] then
+                local dup = false
+                for _, e in ipairs(Patrols.Signs(from, to)) do if e.who == who then dup = true end end
+                if not dup then
+                    add({ id = id, kind = "sign", at = ns.SCHEDULE_IMPORT_AT or from, who = who, from = from, to = to, note = "from the sheet" })
+                    n = n + 1
+                end
+            end
+        end
+    end
+    return n
+end
+function Patrols.Unmatched()
+    local l = {}
+    for k in pairs(unmatched) do l[#l + 1] = k end
+    table.sort(l)
+    return l
+end
+
 ns.onLogin(function()
     ns.Comm.handlers.PE = onPE
     ns.Comm.handlers.PEQ = onPEQ
@@ -728,9 +802,15 @@ ns.onLogin(function()
     ns:On("PLAYER_LOGOUT", onLogout)
     ns.every(5, Patrols.Tick, "patrol tick")
     ns.after(22, Patrols.AskCatchUp, "patrol catch-up")
+    local lastImport = -60
+    ns.listen("ROSTER", function()
+        if ns.now() - lastImport < 60 then return end
+        lastImport = ns.now()
+        Patrols.ImportSheet()
+    end)
 end, "patrols")
 
-ns.slash.patrol = { help = "open the Patrols tab (start | end | status | mode | sightings)", fn = function(rest)
+ns.slash.patrol = { help = "open the Patrols tab (start | end | status | mode | sightings | import)", fn = function(rest)
     local arg = (rest or ""):lower():match("%S+") or ""
     if arg == "start" then
         local s, why = Patrols.Start()
@@ -745,6 +825,11 @@ ns.slash.patrol = { help = "open the Patrols tab (start | end | status | mode | 
         local st = ns.PatrolMode.Stats()
         ns.print(("sightings: %d seen by me, %d messages sent, %d received, %d kept."):format(
             st.seen, st.sent, st.recv, #ns.PatrolMode.Recent()))
+    elseif arg == "import" then
+        local n = Patrols.ImportSheet()
+        local miss = Patrols.Unmatched()
+        ns.print(("sheet sign-ups: %d added now; %d of the sheet's names not matched to a guildie%s"):format(
+            n, #miss, #miss > 0 and (": " .. table.concat(miss, ", ")) or "."))
     elseif arg == "status" then
         local n, paused = Patrols.Elapsed()
         if mine() then ns.print(("on patrol, %d min out%s."):format(math.floor(n / 60), paused and " (paused)" or ""))
