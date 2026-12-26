@@ -2201,6 +2201,27 @@ do
     for _, m in ipairs(W.sent) do if m.m and m.m:sub(1, 2) == "S|" and #m.m > 254 then okLen = false end end
     check(okLen, "sightings: every message under 255 bytes")
 
+    -- A chase: a target held (no new event) still moves the sighting, and
+    -- it's sent again once they're well away
+    W.unitNames.target = "Fenrok Gorehowl"; W.players.target = { faction = "Horde", class = "DRUID", level = 60 }
+    local keepPos = W.pos
+    W.pos = { 0.40, 0.40 }
+    W.fire("PLAYER_TARGET_CHANGED"); W.advance(3)
+    local fen = PM.Debug()["fenrok gorehowl"]
+    check(fen and math.abs(fen.x - 0.40) < 1e-6, "chase: first seen where I was")
+    local nF = countSent("S")
+    W.pos = { 0.40, 0.43 }                 -- (about 100 yd on, target still held)
+    W.advance(16)
+    fen = PM.Debug()["fenrok gorehowl"]
+    check(math.abs(fen.y - 0.43) < 1e-6, "chase: the sighting follows me while I keep him targeted")
+    check(countSent("S") > nF, "chase: sent again once he's well away (not after a minute)")
+    nF = countSent("S")
+    W.advance(12)
+    check(countSent("S") == nF, "chase: not sent again while he stays put")
+    W.unitNames.target, W.players.target = nil, nil
+    PM.Debug()["fenrok gorehowl"] = nil
+    W.pos = keepPos
+
     -- Grouped: one pin per spot
     local groups = PM.Groups()
     table.sort(groups, function(a, b) return #a.list > #b.list end)

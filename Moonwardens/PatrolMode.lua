@@ -22,6 +22,8 @@ local ASHENVALE = 1440
 local KEEP = 1800          -- seconds a sighting is kept
 local SHOW = 900           -- seconds a sighting is drawn
 local RESEND = 60          -- seconds before I send the same player again
+local MOVED = 60           -- ...unless they've moved this many yards since,
+local MOVED_EVERY = 10     -- and then no more often than this
 local HEARD = 30           -- a guildie's report this recent makes mine unneeded
 local FLUSH = 2            -- seconds to gather sightings into one message
 local GROUP = 60           -- yards: sightings this close share one pin
@@ -179,7 +181,11 @@ local function observe(unit)
     changed()
     stats.seen = stats.seen + 1
     if ns.db.shareSightings == false then return end
-    if sentAt[key] and t - sentAt[key] < RESEND then return end
+    if sentAt[key] and t - sentAt[key] < RESEND then
+        -- (a chase: send again once they're well away from where I last said)
+        local far = r.sentX and yards(r.sentX, r.sentY, x, y) >= MOVED
+        if not (far and t - sentAt[key] >= MOVED_EVERY) then return end
+    end
     if heardAt[key] and t - heardAt[key] < HEARD then return end
     pending[key] = true
     if not flushing then
@@ -189,10 +195,14 @@ local function observe(unit)
 end
 PM.Observe = observe
 
+-- Every few seconds: the nameplates, and my target and focus - a target held
+-- through a chase fires no event, and enemy nameplates may be off.
 local function scanPlates()
-    if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end
     local map = ns.Position.ReadMine()
     if map ~= ASHENVALE then return end
+    observe("target")
+    observe("focus")
+    if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end
     local plates = ns.try(C_NamePlate.GetNamePlates)
     if type(plates) ~= "table" then return end
     for _, plate in ipairs(plates) do
@@ -215,6 +225,7 @@ flush = function()
             local cls = r.cls and r.cls:match(CLASS_OK) and r.cls or ""
             entries[#entries + 1] = ("%s:%s:%s"):format(ns.address(r.name) or key, cls, r.level or "")
             sentAt[key] = t
+            r.sentX, r.sentY = x, y
         end
     end
     pending = {}
