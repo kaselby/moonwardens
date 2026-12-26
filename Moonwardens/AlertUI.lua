@@ -287,8 +287,10 @@ local function draggable(f)
 end
 
 function AlertUI.ResetPosition()
-    ns.db.alertBoxPos = nil
+    ns.db.alertBoxPos, ns.db.alertBannerPos, ns.db.alertBarPos = nil, nil, nil
     placeHolder()
+    if banner then AlertUI.placeTop(banner, "alertBannerPos") end
+    if bar then AlertUI.placeTop(bar, "alertBarPos") end
     AlertUI.Update()
 end
 
@@ -515,10 +517,38 @@ end
 ---------------------------------------------------------------------------
 -- Level 2 and 3: the banner, the bar, the glow
 ---------------------------------------------------------------------------
+-- The banner and the bar each move on their own (drag), and keep where
+-- they were put (ns.db.alertBannerPos, alertBarPos); else top centre.
+local function placeTop(f, key)
+    if f.moving then return end
+    f:ClearAllPoints()
+    local pos = ns.db[key]
+    if type(pos) == "table" and pos[1] then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else f:SetPoint("TOP", UIParent, "TOP", 0, -100) end
+end
+AlertUI.placeTop = placeTop
+
+local function dragsTop(f, key)
+    f:EnableMouse(true)
+    f:SetMovable(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self)
+        GameTooltip:Hide()
+        self.moving = true; self:StartMoving()
+    end)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing(); self.moving = false
+        local p, _, rp, x, y = self:GetPoint()
+        if p then ns.db[key] = { p, rp, x, y } end
+    end)
+    placeTop(f, key)
+end
+
 local function buildBanner()
     banner = CreateFrame("Frame", "MoonwardensAlertBanner", UIParent)
     banner:SetSize(640, 96)
-    banner:SetPoint("TOP", UIParent, "TOP", 0, -100)
+    dragsTop(banner, "alertBannerPos")
     banner:SetFrameStrata("HIGH")
     banner:Hide()
     banner.bg = banner:CreateTexture(nil, "BACKGROUND")
@@ -553,7 +583,7 @@ end
 local function buildBar()
     bar = CreateFrame("Button", "MoonwardensAlertBar", UIParent)
     bar:SetSize(520, 22)
-    bar:SetPoint("TOP", UIParent, "TOP", 0, -100)
+    dragsTop(bar, "alertBarPos")
     bar:SetFrameStrata("HIGH")
     bar:Hide()
     bar.bg = bar:CreateTexture(nil, "BACKGROUND")
@@ -573,6 +603,7 @@ local function buildBar()
     bar:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:AddLine("Click to open the call", 1, 1, 1)
+        GameTooltip:AddLine("Drag to move.", 0.62, 0.62, 0.62)
         GameTooltip:Show()
     end)
     bar:SetScript("OnLeave", function() GameTooltip:Hide() end)

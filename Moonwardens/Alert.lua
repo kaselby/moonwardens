@@ -644,7 +644,7 @@ local function history(n)
     end
 end
 
-ns.slash.alert = { help = "raise an alert (opens the box); /mw alert end | history | reset (puts the alert boxes back)", fn = function(rest)
+ns.slash.alert = { help = "raise an alert (opens the box); /mw alert end | history | reset (puts the alert boxes and the banner back)", fn = function(rest)
     local arg = (rest or ""):lower():match("%S+") or ""
     if arg == "end" then
         local ok, why = Alert.End()
@@ -653,7 +653,7 @@ ns.slash.alert = { help = "raise an alert (opens the box); /mw alert end | histo
         history(10)
     elseif arg == "reset" then
         if ns.AlertUI then ns.AlertUI.ResetPosition() end
-        ns.print("alert boxes back under the minimap.")
+        ns.print("alert boxes back under the minimap, the banner back at the top.")
     else
         Alert.Send()
     end

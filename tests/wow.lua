@@ -68,6 +68,7 @@ function Widget:SetPoint(p, a, b, c, d)
     if p == "CENTER" and type(c) == "number" then self._cx, self._cy = 500 + c, 400 + d end
 end
 function Widget:ClearAllPoints() self._point = nil end
+function Widget:GetPoint() local t = self._point; if t then return t[1], t[2], t[3], t[4], t[5] end end
 function Widget:SetParent(p) self._parent = p end
 function Widget:GetParent() return self._parent end
 function Widget:SetAlpha(a) self._alpha = a end
