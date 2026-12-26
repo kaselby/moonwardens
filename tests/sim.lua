@@ -2078,6 +2078,10 @@ do
     local t = GetServerTime()
     local d, b = P.DayOf(t), P.BlockOf(t)
     check(kindOf(d, b, ns.meKey) == "out", "patrols: I'm 'out now' in this half hour")
+    PUI.Refresh(); W.advance(0.5, 0.5)
+    local top = PUI.Page().top
+    check(top.button:GetText() == "End Patrol" and top.line:GetText():find("On patrol", 1, true), "patrols strip: on patrol, timer and End Patrol")
+    check(PUI.Hours(3) == "1.5 h" and PUI.Hours(4) == "2 h" and PUI.Hours(0) == "0 h", "patrols strip: hours as 1.5 h")
     W.advance(1000, 2)
     check(kindOf(d, b, ns.meKey) == "out", "patrols: still out (the live row wins over counted)")
     -- Leave: paused, then the box.
@@ -2085,6 +2089,7 @@ do
     W.advance(320, 2)
     local ask = PUI.AskFrame()
     check(ask and ask:IsShown() and ask.kind == "still", "patrols: Still on patrol? shows after 5 minutes away")
+    check(top.line:GetText():find("paused", 1, true), "patrols strip: paused away from Ashenvale")
     ask.yes:GetScript("OnClick")(ask.yes)
     check(P.Session() and not P.Session().asked and not ask:IsShown(), "patrols: I'm heading back keeps it")
     W.advance(320, 2)
@@ -2095,6 +2100,8 @@ do
     W.advance(2, 0.5)
     check(not tf:IsShown(), "patrols: the tracker goes when the patrol ends")
     check(kindOf(d, b, ns.meKey) == "done", "patrols: the half hour I was out counts (solid)")
+    PUI.Refresh(); W.advance(0.5, 0.5)
+    check(top.button:GetText() == "Start Patrol" and top.weekLine:GetText():find("you |cffffd100", 1, true), "patrols strip: Start Patrol again; the week in hours (" .. tostring(top.weekLine:GetText()) .. ")")
     local last = P.Events()[#P.Events()]
     check(last.kind == "end" and last.to == pausedAt, "patrols: ended when I left")
     -- A sign-up ahead: dashed; the chat line 10 minutes before; the box at the start.

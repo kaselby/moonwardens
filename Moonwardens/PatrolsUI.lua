@@ -2,9 +2,9 @@
 -- minimap while I'm out, "Still on patrol?", and sign-up reminders.
 -- The record and the session are Patrols.lua; this only draws them.
 --
--- The tab: on the left, my patrol (Start Patrol, or the timer and End
--- Patrol, and the auto-join box), who's out now, and this week's count. On
--- the right, a week strip and the picked day's half hours: solid names
+-- The tab: a strip on top (Start Patrol, or the timer and End Patrol;
+-- who's out now, hover for where; the auto-join box; this week in hours).
+-- Under it, a week strip and the picked day's half hours: solid names
 -- patrolled, a green dot is out now, dashed is signed up ahead, faded dashed
 -- signed up and didn't come. "+ sign up" on a half hour to come (drag down
 -- the rows for a longer one).
@@ -16,7 +16,6 @@ ns.PatrolsUI = PUI
 local PAGE = 3                -- UI page index (Stats 1, Leaderboard 5, Settings 9)
 local ROW_H = 24
 local CHIP_H = 18
-local LEFT_W = 296
 local GOLD = { 1, 0.82, 0 }
 local GREEN = { 0.25, 1, 0.25 }
 local AMBER = { 1, 0.65, 0.15 }
@@ -407,27 +406,32 @@ local function chipClick(c, button)
 end
 
 ---------------------------------------------------------------------------
--- The left column
+-- The strip on top: the button, who's out, this week
 ---------------------------------------------------------------------------
-local function buildStatus(f, parent)
-    local c = card(parent)
+local TOP_H = 52
+
+-- 3 half hours -> "1.5 h"; 4 -> "2 h".
+local function hours(n)
+    if n % 2 == 0 then return ("%d h"):format(n / 2) end
+    return ("%.1f h"):format(n / 2)
+end
+PUI.Hours = hours
+
+local function hex(key)
+    local r, g, b = colorOf(key)
+    return ("|cff%02x%02x%02x"):format(math.floor((r or 1) * 255), math.floor((g or 1) * 255), math.floor((b or 1) * 255))
+end
+
+local function buildTop(f)
+    local c = card(f)
     c:SetPoint("TOPLEFT", 0, 0)
-    c:SetSize(LEFT_W, 176)
-    f.status = c
-    c.head = text(c, "GameFontNormal", GOLD)
-    c.head:SetPoint("TOPLEFT", 12, -12)
-    c.timer = font(text(c, "GameFontHighlightHuge"), "GameFontHighlightHuge", "GameFontNormalLarge")
-    c.timer:SetPoint("TOPLEFT", c.head, "BOTTOMLEFT", 0, -4)
-    c.since = text(c, "GameFontHighlightSmall", GREY)
-    c.since:SetPoint("BOTTOMLEFT", c.timer, "BOTTOMRIGHT", 6, 3)
-    c.body = text(c, "GameFontHighlightSmall", { 0.82, 0.82, 0.82 })
-    c.body:SetPoint("TOPLEFT", c.head, "BOTTOMLEFT", 0, -5)
-    c.body:SetWidth(LEFT_W - 24)
-    c.body:SetSpacing(2)
+    c:SetPoint("TOPRIGHT", 0, 0)
+    c:SetHeight(TOP_H)
+    f.top = c
 
     c.button = CreateFrame("Button", nil, c, "UIPanelButtonTemplate")
-    c.button:SetSize(LEFT_W - 24, 30)
-    c.button:SetPoint("BOTTOMLEFT", 12, 38)
+    c.button:SetSize(130, 30)
+    c.button:SetPoint("LEFT", 10, 0)
     local fs = c.button.GetFontString and c.button:GetFontString()
     if type(fs) == "table" then font(fs, "GameFontNormalLarge"); fs:SetTextColor(1, 0.82, 0) end
     c.button:SetScript("OnClick", function()
@@ -440,13 +444,71 @@ local function buildStatus(f, parent)
             PlaySound(SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_OPEN or 844)
         end
     end)
+    c.button:SetScript("OnEnter", function(self)
+        if P.Session() then
+            tip(self, { "End Patrol", ("Your patrol counts for %s, and each half hour you stay out. It pauses if you leave Ashenvale."):format(
+                hm(P.BlockStart(P.BlockOf(P.Session().since)))) })
+        else
+            tip(self, { "Start Patrol", "Heading out? Start a patrol and you're on the board from now until you end it. Or sign up for later on the board below." })
+        end
+    end)
+    c.button:SetScript("OnLeave", untip)
+
+    -- This week, on the right.
+    c.week = CreateFrame("Frame", nil, c)
+    c.week:SetPoint("TOPRIGHT", -12, -8)
+    c.week:SetPoint("BOTTOMRIGHT", -12, 8)
+    c.week:SetWidth(170)
+    c.week:EnableMouse(true)
+    c.weekHead = text(c.week, "GameFontHighlightSmall", GREY, "RIGHT")
+    c.weekHead:SetPoint("TOPRIGHT", 0, -1)
+    c.weekHead:SetText("This week")
+    c.weekLine = text(c.week, "GameFontHighlight", nil, "RIGHT")
+    c.weekLine:SetPoint("BOTTOMRIGHT", 0, 1)
+    c.week:SetScript("OnEnter", function(self)
+        local from = P.WeekBounds()
+        tip(self, { "This week", ("Time on patrol in Ashenvale, Monday %s to Sunday (realm time): yours, and the whole guild's with how many went out."):format(dayName(P.DayOf(from), "%b %d")),
+            "A half hour counts when you're out for 15 minutes of it." }, "ANCHOR_BOTTOM")
+    end)
+    c.week:SetScript("OnLeave", untip)
+    c.sep = c:CreateTexture(nil, "ARTWORK")
+    c.sep:SetColorTexture(0.55, 0.45, 0.2, 0.6)
+    c.sep:SetWidth(1)
+    c.sep:SetPoint("TOPRIGHT", c.week, "TOPLEFT", -12, 0)
+    c.sep:SetPoint("BOTTOMRIGHT", c.week, "BOTTOMLEFT", -12, 0)
+
+    -- The middle: who's out (or my patrol), and the auto-join box.
+    c.mid = CreateFrame("Frame", nil, c)
+    c.mid:SetPoint("TOPLEFT", c.button, "TOPRIGHT", 12, 2)
+    c.mid:SetPoint("RIGHT", c.sep, "LEFT", -12, 0)
+    c.mid:SetHeight(18)
+    c.mid:EnableMouse(true)
+    c.dot = dot(c.mid, 8); c.dot:SetPoint("LEFT", 0, 0)
+    c.line = text(c.mid, "GameFontHighlight")
+    c.line:SetPoint("LEFT", 13, 0); c.line:SetPoint("RIGHT", 0, 0)
+    c.line:SetWordWrap(false)
+    c.mid:SetScript("OnEnter", function(self)
+        local list = P.OutNow()
+        if #list == 0 then return end
+        local t = P.Now()
+        local lines = { "Out on patrol now" }
+        for i, sess in ipairs(list) do
+            if i > 15 then lines[#lines + 1] = { ("and %d more"):format(#list - 15), 0.6, 0.6, 0.6 }; break end
+            local w = P.Where(sess.who)
+            local r, g, b = colorOf(sess.who)
+            lines[#lines + 1] = { fullName(sess.who) .. "  |cffbbbbbb" .. (w and (w .. "  \194\183  ") or "") .. clock(t - sess.since) .. "|r", r, g, b }
+        end
+        lines[#lines + 1] = { "Where they are comes from the guild map.", 0.5, 0.5, 0.5 }
+        tip(self, lines, "ANCHOR_BOTTOM")
+    end)
+    c.mid:SetScript("OnLeave", untip)
 
     c.auto = CreateFrame("CheckButton", nil, c, "UICheckButtonTemplate")
-    c.auto:SetSize(22, 22)
-    c.auto:SetPoint("BOTTOMLEFT", 10, 10)
-    c.auto.label = text(c, "GameFontHighlightSmall")
-    c.auto.label:SetPoint("LEFT", c.auto, "RIGHT", 2, 0)
-    c.auto.label:SetText("Join the patrol group automatically")
+    c.auto:SetSize(20, 20)
+    c.auto:SetPoint("TOPLEFT", c.mid, "BOTTOMLEFT", -3, -1)
+    c.auto.label = text(c, "GameFontHighlightSmall", { 0.8, 0.8, 0.8 })
+    c.auto.label:SetPoint("LEFT", c.auto, "RIGHT", 1, 0)
+    c.auto.label:SetText("Join the patrol group")
     c.auto:SetScript("OnClick", function(self)
         ns.db.patrolAutoJoin = self:GetChecked() and true or false
         ns.fire("SETTINGS", "patrolAutoJoin")
@@ -459,157 +521,70 @@ local function buildStatus(f, parent)
     c.auto:SetScript("OnLeave", untip)
 end
 
-local function refreshStatus(f)
-    local c = f.status
-    local s = P.Session()
-    local out = #P.OutNow()
-    c.auto:SetChecked(autoJoinOn())
-    if not s then
-        c.head:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-        c.head:SetText(out > 0 and ("ASHENVALE  \194\183  %d OUT NOW"):format(out) or "ASHENVALE  \194\183  NOBODY OUT")
-        c.timer:Hide(); c.since:Hide()
-        c.body:ClearAllPoints()
-        c.body:SetPoint("TOPLEFT", c.head, "BOTTOMLEFT", 0, -6)
-        c.body:SetText("Heading out? Start a patrol and you're on the board from now until you end it. Or sign up for later on the right.")
-        c.button:SetText("Start Patrol")
-        return
-    end
-    local n, paused = P.Elapsed()
-    c.timer:Show(); c.since:Show()
-    c.timer:SetText(clock(n))
-    c.since:SetText("since " .. hm(s.since))
-    c.body:ClearAllPoints()
-    c.body:SetPoint("TOPLEFT", c.timer, "BOTTOMLEFT", 0, -4)
-    if paused then
-        c.head:SetTextColor(AMBER[1], AMBER[2], AMBER[3])
-        c.head:SetText("PATROL PAUSED")
-        local afk = ns.try(UnitIsAFK, "player") == true
-        c.body:SetText(afk and "You're away (AFK). Time counts again when you're back."
-            or "You're not in Ashenvale. Time counts again when you're back there.")
-    else
-        c.head:SetTextColor(GREEN[1], GREEN[2], GREEN[3])
-        c.head:SetText("YOU ARE ON PATROL")
-        c.body:SetText(("Counts for %s, and each half hour you stay out. Pauses if you leave Ashenvale."):format(
-            hm(P.BlockStart(P.BlockOf(P.Now()))) ))
-    end
-    c.button:SetText("End Patrol")
-end
-
-local OUT_ROW = 20
-
-local function buildOut(f, parent)
-    local c = card(parent)
-    c:SetPoint("TOPLEFT", f.status, "BOTTOMLEFT", 0, -8)
-    c:SetPoint("BOTTOMLEFT", 0, 86)
-    c:SetWidth(LEFT_W)
-    f.outCard = c
-    heading(c, "Out on patrol now")
-    c.rows = {}
-    c.empty = text(c, "GameFontDisableSmall")
-    c.empty:SetPoint("TOPLEFT", 14, -40)
-    c.empty:SetText("Nobody's out right now.")
-    c.foot = text(c, "GameFontDisableSmall")
-    c.foot:SetPoint("BOTTOMLEFT", 14, 10)
-    c.foot:SetText("Where they are comes from the guild map.")
-end
-
-local function outRow(c, i)
-    local r = c.rows[i]
-    if r then return r end
-    r = CreateFrame("Button", nil, c)
-    r:SetHeight(OUT_ROW)
-    r:SetPoint("TOPLEFT", 12, -36 - (i - 1) * OUT_ROW)
-    r:SetPoint("RIGHT", c, "RIGHT", -12, 0)
-    r.dot = dot(r, 8); r.dot:SetPoint("LEFT", 2, 0)
-    r.name = text(r, "GameFontHighlight")
-    r.name:SetPoint("LEFT", 16, 0)
-    r.info = text(r, "GameFontHighlightSmall", { 0.82, 0.82, 0.82 }, "RIGHT")
-    r.info:SetPoint("RIGHT", 0, 0)
-    r.name:SetPoint("RIGHT", r.info, "LEFT", -6, 0)
-    r.name:SetWordWrap(false)
-    r:SetScript("OnEnter", function(self)
-        if not self.s then return end
-        local s = self.s
-        local lines = { { fullName(s.who), colorOf(s.who) }, { ("On patrol since %s"):format(hm(s.since)), 0.85, 0.85, 0.85 } }
-        local w = P.Where(s.who)
-        if w then lines[#lines + 1] = { w, 0.85, 0.85, 0.85 } end
-        tip(self, lines)
-    end)
-    r:SetScript("OnLeave", untip)
-    c.rows[i] = r
-    return r
-end
-
-local function refreshOut(f)
-    local c = f.outCard
-    local list = P.OutNow()
-    local h = c:GetHeight()
-    if not h or h < 60 then h = 200 end
-    local fit = math.max(1, math.floor((h - 36 - 28) / OUT_ROW))
-    local t = P.Now()
-    local shown = #list > fit and fit - 1 or #list
-    for i = 1, math.max(#c.rows, shown + 1) do
-        local s = list[i]
-        if i <= shown and s then
-            local r = outRow(c, i)
-            r.s = s
-            r.dot:Show()
-            r.name:SetText(fullName(s.who) .. (s.who == ns.meKey and " |cff9d9d9d(you)|r" or ""))
-            r.name:SetTextColor(colorOf(s.who))
-            local w, away = P.Where(s.who)
-            local where = w and (away and ("|cff9d9d9d" .. w .. "|r") or w) or ""
-            r.info:SetText((where ~= "" and where .. "  \194\183  " or "") .. clock(t - s.since))
-            r:Show()
-        elseif i == shown + 1 and #list > shown then
-            local r = outRow(c, i)
-            r.s = nil
-            r.dot:Hide()
-            r.name:SetText(("|cff9d9d9dand %d more|r"):format(#list - shown))
-            r.info:SetText("")
-            r:Show()
-        elseif c.rows[i] then
-            c.rows[i]:Hide()
+-- Up to `max` first names, in their colours.
+local function names(list, max, skip)
+    local out, n = {}, 0
+    for _, sess in ipairs(list) do
+        if sess.who ~= skip then
+            n = n + 1
+            if n <= max then out[#out + 1] = hex(sess.who) .. shortName(sess.who) .. "|r" end
         end
     end
-    c.empty:SetShown(#list == 0)
+    local s = table.concat(out, ", ")
+    if n > max then s = s .. (" |cff9d9d9dand %d more|r"):format(n - max) end
+    return s, n
 end
 
-local function buildWeek(f, parent)
-    local c = card(parent)
-    c:SetPoint("BOTTOMLEFT", 0, 0)
-    c:SetSize(LEFT_W, 78)
-    f.weekCard = c
-    heading(c, "This week")
-    local function line(y, label)
-        local l = text(c, "GameFontHighlight")
-        l:SetPoint("TOPLEFT", 14, y)
-        l:SetText(label)
-        local v = text(c, "GameFontHighlight", nil, "RIGHT")
-        v:SetPoint("TOPRIGHT", -14, y)
-        return v
+local function refreshStatus(f)
+    local c = f.top
+    local s = P.Session()
+    local list = P.OutNow()
+    c.auto:SetChecked(autoJoinOn())
+    if not s then
+        c.button:SetText("Start Patrol")
+        if c.SetBackdropBorderColor then c:SetBackdropBorderColor(0.55, 0.45, 0.25, 0.9) end
+        if #list == 0 then
+            c.dot:Hide()
+            c.line:SetPoint("LEFT", 0, 0)
+            c.line:SetText("|cff9d9d9dNobody's out in Ashenvale right now.|r")
+        else
+            c.dot:Show(); c.dot:SetVertexColor(1, 1, 1)
+            c.line:SetPoint("LEFT", 13, 0)
+            local who = names(list, 6)
+            c.line:SetText(("|cffffd100%d out now:|r %s"):format(#list, who))
+        end
+        return
     end
-    c.mine = line(-38, "Your patrols")
-    c.guild = line(-56, "Guild")
-    local hover = CreateFrame("Frame", nil, c)
-    hover:SetAllPoints()
-    hover:EnableMouse(true)
-    hover:SetScript("OnEnter", function(self)
-        local from, to = P.WeekBounds()
-        tip(self, { "This week", ("Monday %s to Sunday, realm time."):format(dayName(P.DayOf(from), "%b %d")),
-            "A half hour counts when you're out in Ashenvale for 15 minutes of it." })
-    end)
-    hover:SetScript("OnLeave", untip)
+    c.button:SetText("End Patrol")
+    local n, paused = P.Elapsed()
+    c.dot:Show()
+    c.line:SetPoint("LEFT", 13, 0)
+    local others, k = names(list, 4, ns.meKey)
+    local with = k > 0 and ("  \194\183  |cffffd100%d others out:|r %s"):format(k, others) or ""
+    if k == 1 then with = ("  \194\183  |cffffd100with|r %s"):format(others) end
+    if paused then
+        c.dot:SetVertexColor(1, 0.65, 0.15)
+        if c.SetBackdropBorderColor then c:SetBackdropBorderColor(1, 0.65, 0.15, 0.9) end
+        local afk = ns.try(UnitIsAFK, "player") == true
+        c.line:SetText(("|cffffa526Patrol paused %s|r  |cff9d9d9d%s|r"):format(clock(n),
+            afk and "you're away (AFK)" or "you're not in Ashenvale"))
+    else
+        c.dot:SetVertexColor(1, 1, 1)
+        if c.SetBackdropBorderColor then c:SetBackdropBorderColor(0.25, 0.85, 0.25, 0.9) end
+        c.line:SetText(("|cff40ff40On patrol %s|r |cff9d9d9dsince %s|r%s"):format(clock(n), hm(s.since), with))
+    end
 end
+
+local function refreshOut(f) end   -- (who's out is on the strip's line: refreshStatus)
 
 local function refreshWeek(f)
-    local c = f.weekCard
+    local c = f.top
     local from, to = P.WeekBounds()
     local counts = P.Counts(from, to)
     local total, people = 0, 0
     for _, n in pairs(counts) do total, people = total + n, people + 1 end
     local mine = counts[ns.meKey] or 0
-    c.mine:SetText(("|cffffd100%d|r %s"):format(mine, mine == 1 and "half hour" or "half hours"))
-    c.guild:SetText(("|cffffd100%d|r %s, %s"):format(total, total == 1 and "half hour" or "half hours", plural(people, "guildie")))
+    c.weekLine:SetText(("you |cffffd100%s|r  \194\183  guild |cffffd100%s|r |cff9d9d9d(%d)|r"):format(hours(mine), hours(total), people))
 end
 
 ---------------------------------------------------------------------------
@@ -780,9 +755,9 @@ function PUI.RowBg(r)
     else r.bg:SetColorTexture(0, 0, 0, 0) end
 end
 
-local function buildRight(f, x, w, h)
+local function buildRight(f, x, w, h, y)
     local R = CreateFrame("Frame", nil, f)
-    R:SetPoint("TOPLEFT", x, 0)
+    R:SetPoint("TOPLEFT", x, y or 0)
     R:SetSize(w, h)
     f.right = R
     f.title = bump(text(R, "Game15Font_Shadow", GOLD), 3)
@@ -1019,20 +994,8 @@ local function build(f)
     page = f
     local W, H = f:GetWidth(), f:GetHeight()
     if not W or W < 400 then W, H = 810, 456 end
-    local L = CreateFrame("Frame", nil, f)
-    L:SetPoint("TOPLEFT", 0, 0)
-    L:SetSize(LEFT_W, H)
-    buildStatus(f, L)
-    buildWeek(f, L)
-    buildOut(f, L)
-    f.divider = f:CreateTexture(nil, "ARTWORK")
-    f.divider:SetPoint("TOPLEFT", LEFT_W + 6, 4)
-    f.divider:SetPoint("BOTTOMLEFT", LEFT_W + 6, -4)
-    f.divider:SetWidth(12)
-    if not (f.divider.SetAtlas and pcall(f.divider.SetAtlas, f.divider, "Legacy-Tree-Frame-divider-Vertical")) then
-        f.divider:SetColorTexture(0.4, 0.32, 0.15, 0.6); f.divider:SetWidth(1)
-    end
-    buildRight(f, LEFT_W + 26, W - LEFT_W - 26, H)
+    buildTop(f)
+    buildRight(f, 0, W, H - TOP_H - 10, -(TOP_H + 10))
     -- While shown: the timers each second; everything every 15.
     local acc, full = 0, 0
     f:SetScript("OnUpdate", function(_, el)
@@ -1066,6 +1029,8 @@ function PUI.Refresh()
         if page and page:IsVisible() then refresh(page) end
     end, "patrols ui")
 end
+
+function PUI.Page() return page end
 
 function P.Open()
     state.day = today()
