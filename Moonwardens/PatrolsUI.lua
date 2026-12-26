@@ -365,8 +365,10 @@ end
 
 local function askCancel(sign)
     ns.Dialog.Show({
-        text = ("Cancel your patrol sign-up for %s, %s - %s?"):format(dayName(P.DayOf(sign.from), "%a %b %d"), hm(sign.from), hm(sign.to)),
-        accept = "Cancel it", noEscape = false,
+        title = "Cancel this sign-up?",
+        text = ("%s, %s - %s"):format(dayName(P.DayOf(sign.from), "%A %b %d"), hm(sign.from), hm(sign.to)),
+        accept = "Cancel sign-up", cancel = "Keep it", noEscape = false,
+        anchor = page and page:IsVisible() and page or nil,
         onAccept = function()
             local ok, why = P.Cancel(sign.id)
             if not ok then return false, why end
@@ -736,11 +738,9 @@ local function signFromDrag()
     local s, why = P.SignUp(P.BlockStart(lo, off), P.BlockStart(hi + 1, off))
     if s then
         PlaySound(SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_OPEN or 844)
-        page.msg:SetTextColor(0.6, 0.85, 0.45)
-        page.msg:SetText(("Signed up for %s - %s."):format(hm(s.from), hm(s.to)))
+        PUI.Say(("Signed up for %s - %s."):format(hm(s.from), hm(s.to)), 0.6, 0.85, 0.45)
     else
-        page.msg:SetTextColor(1, 0.35, 0.3)
-        page.msg:SetText(why or "")
+        PUI.Say(why or "", 1, 0.35, 0.3)
     end
 end
 
@@ -853,8 +853,27 @@ local function buildRight(f, x, w, h)
         l:SetText(it[3])
         lx = lx + cw + 4 + (l:GetStringWidth() or 50) + 14
     end
-    f.msg = text(R, "GameFontHighlightSmall", nil, "RIGHT")
-    f.msg:SetPoint("BOTTOMRIGHT", -14, 3)
+    -- (in the legend's place for a few seconds: it filled the same line)
+    f.msg = text(R, "GameFontHighlightSmall", nil, "LEFT")
+    f.msg:SetPoint("BOTTOMLEFT", 4, 3)
+end
+
+local sayToken = 0
+function PUI.Page() return page end   -- (tests)
+function PUI.Say(msg, r, g, b)
+    if not page then return end
+    sayToken = sayToken + 1
+    local mine = sayToken
+    page.msg:SetTextColor(r or 1, g or 1, b or 1)
+    page.msg:SetText(msg)
+    page.legend:SetShown(msg == "")
+    if msg ~= "" then
+        ns.after(6, function()
+            if sayToken ~= mine or not page then return end
+            page.msg:SetText("")
+            page.legend:Show()
+        end, "patrols message")
+    end
 end
 
 local function refreshStrip(f)

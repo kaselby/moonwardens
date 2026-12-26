@@ -2412,6 +2412,16 @@ end
 local errs = {}
 for _, line in ipairs(W.prints) do if line:find("error", 1, true) and not line:find("/mw errors", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))
+do   -- a patrols message takes the legend's line for a few seconds (12-26: they overlapped)
+    local PUI = ns.PatrolsUI
+    local pg = select(1, PUI.Page and PUI.Page())
+    if pg and pg.legend then
+        PUI.Say("Signed up for 1:30 PM - 2:00 PM.")
+        check(not pg.legend:IsShown() and pg.msg:GetText() ~= "", "patrols message: legend hidden while it shows")
+        W.advance(7)
+        check(pg.legend:IsShown() and pg.msg:GetText() == "", "patrols message: legend back after")
+    end
+end
 check(next(ns.errorLog) == nil, "/mw errors: nothing caught")
 do
     ns.guard(function() error("boom") end, "test err")()
