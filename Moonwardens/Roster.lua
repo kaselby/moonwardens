@@ -11,7 +11,7 @@ local lastBuild = -10
 -- Short race names for the Stats bars (Krylea, 11-09).
 Roster.RACE_SHORT = { ["High Order Skyborne"] = "Skyborne" }
 
-Roster.OFFICER_RANKS = { ["Glaivemistress"] = true, ["High Council"] = true, ["Warden-General"] = true }
+Roster.OFFICER_RANKS = { ["Council"] = true, ["High Council"] = true, ["Warden-General"] = true }
 
 local function raceOf(guid)
     if not guid or not ns.readable(guid) then return nil end

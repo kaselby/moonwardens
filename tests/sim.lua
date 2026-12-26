@@ -1473,7 +1473,7 @@ do
     local n0, s0 = asked(), asked("sr")
     firstLogin("Warden-General")
     check(asked() == n0 and not ns.db.rankRequested.hr, "an officer's first login: no Vengeance Abides request")
-    firstLogin("Glaivemistress")
+    firstLogin("Council")
     check(asked() == n0, "the guild's top rank: none either")
     firstLogin("Sentinel")
     check(asked() == n0, "a rank below Huntress: none")
