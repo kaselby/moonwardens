@@ -103,13 +103,14 @@ local function fullName(key)
 end
 local function shortName(key) return (fullName(key):match("^(%S+)")) or "?" end
 local function colorOf(key)
-    local r, g, b = ns.RP and ns.RP.Color(key)
+    local r, g, b
+    if ns.RP then r, g, b = ns.RP.Color(key) end   -- (not `ns.RP and ...`: that keeps only r)
     if r then return r, g, b end
     local m = ns.Roster.Get(key)
     if key == ns.meKey and not m then return ns.classColor(select(2, ns.try(UnitClass, "player"))) end
     return ns.classColor(m and m.classFile)
 end
-PUI.FullName, PUI.ShortName = fullName, shortName
+PUI.FullName, PUI.ShortName, PUI.ColorOf = fullName, shortName, colorOf
 
 -- The realm's clock (Central), as the player's clock settings show times.
 local function military()

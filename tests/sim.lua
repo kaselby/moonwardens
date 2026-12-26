@@ -2024,6 +2024,13 @@ end
 -- The Patrols tab, the tracker, "Still on patrol?", reminders
 do
     local P, PUI = ns.Patrols, ns.PatrolsUI
+    do   -- an RP colour gives all three numbers (12-26: only r came back, and the Patrols page broke)
+        local keep = ns.RP.Color
+        ns.RP.Color = function() return 0.1, 0.2, 0.3 end
+        local r, g, b = PUI.ColorOf("thalanor oakheart")
+        ns.RP.Color = keep
+        check(r == 0.1 and g == 0.2 and b == 0.3, "patrols: an RP colour comes back whole")
+    end
     local function kindOf(d, b, who)
         for _, e in ipairs((PUI.DayBlocks(d))[b] or {}) do if e.who == who then return e.kind end end
     end
