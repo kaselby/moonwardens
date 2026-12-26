@@ -367,7 +367,7 @@ local function askCancel(sign)
     ns.Dialog.Show({
         title = "Cancel this sign-up?",
         text = ("%s, %s - %s"):format(dayName(P.DayOf(sign.from), "%A %b %d"), hm(sign.from), hm(sign.to)),
-        accept = "Cancel sign-up", cancel = "Keep it", noEscape = false,
+        accept = "Cancel sign-up", cancel = "Keep it", noEscape = false, width = 320,
         anchor = page and page:IsVisible() and page or nil,
         onAccept = function()
             local ok, why = P.Cancel(sign.id)
