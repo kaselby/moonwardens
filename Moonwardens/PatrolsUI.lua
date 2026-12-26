@@ -995,7 +995,7 @@ local function build(f)
     local W, H = f:GetWidth(), f:GetHeight()
     if not W or W < 400 then W, H = 810, 456 end
     buildTop(f)
-    buildRight(f, 0, W, H - TOP_H - 10, -(TOP_H + 10))
+    buildRight(f, 0, W, H - TOP_H - 18, -(TOP_H + 18))   -- (room between the strip and the title)
     -- While shown: the timers each second; everything every 15.
     local acc, full = 0, 0
     f:SetScript("OnUpdate", function(_, el)
