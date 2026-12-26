@@ -14,6 +14,13 @@
 -- Each player is sent at most once a minute, and not while a guildie
 -- reported them in the last 30 s. Kept 30 min, drawn for 15, fading with
 -- age, one pin per spot. Recorded and shared whether or not the mode is on.
+--
+-- A pin is the class icon in a thin red ring (one player) or a red ring with
+-- the count (a group). Each player keeps a trail: where they were seen (by me
+-- or guildies), a point per TRAIL_STEP yards. Drawn as a fading red line with
+-- an arrowhead past the pin, the way they were going (Kira, 12-26). Kept
+-- readable when there's a lot of Horde: trails only for spots seen in the last
+-- TRAIL_AGE, at most MAX_TRAILS of them, each cut to TRAIL_AGE / TRAIL_POINTS.
 local _, ns = ...
 local PM = {}
 ns.PatrolMode = PM
@@ -29,12 +36,17 @@ local FLUSH = 2            -- seconds to gather sightings into one message
 local GROUP = 60           -- yards: sightings this close share one pin
 local MAX_STORE = 300
 local MAX_ENTRIES = 12     -- per received message
+local TRAIL_STEP = 20      -- yards between trail points
+local TRAIL_AGE = 300      -- seconds: trail points kept, and spots that get a trail
+local TRAIL_POINTS = 8
+local MAX_TRAILS = 6
 local ZONE_W, ZONE_H = 5766, 3843   -- Ashenvale in yards (fallback when MapMini can't say)
 
 local MEDIA = "Interface\\AddOns\\Moonwardens\\media\\"
 local CIRCLE = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMaskSmall"
 local QUEST_ICON = "Interface\\GossipFrame\\AvailableQuestIcon"
-local MARK_SIZE, QUEST_SIZE, PIN_SIZE = 20, 18, 11
+local CLASS_ICONS = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES"
+local MARK_SIZE, QUEST_SIZE, PIN_SIZE, ARROW_SIZE = 20, 18, 15, 10
 local RED = { 1, 0.16, 0.06 }
 local FILL_STRIPS = 40
 
@@ -143,6 +155,16 @@ function PM.Groups()
         if home then home.list[#home.list + 1] = r
         else groups[#groups + 1] = { x = r.x, y = r.y, at = r.at, list = { r } } end
     end
+    -- each spot's trail: its member with the longest recent one
+    local t = now()
+    for _, g in ipairs(groups) do
+        local best
+        for _, r in ipairs(g.list) do
+            local tr = r.trail
+            if tr and #tr >= 2 and t - r.at <= TRAIL_AGE and (not best or #tr > #best) then best = tr end
+        end
+        g.trail = best
+    end
     return groups
 end
 
@@ -164,6 +186,27 @@ function PM.ReadEnemy(unit)
     return name, cls, level
 end
 
+-- Add (x, y) to r's trail: a new point once TRAIL_STEP yards from each of the
+-- last three (two guildies watching from different spots don't zigzag it),
+-- else the newest point is just refreshed. Old points go after TRAIL_AGE.
+-- A jump no mount could make (beyond nameplate range plus epic-mount speed)
+-- starts the trail over: two far-apart reports of one name aren't a path.
+local function addPoint(r, map, x, y, t)
+    if r.map ~= map then r.trail = nil end
+    local lp = r.trail and r.trail[#r.trail]
+    if lp and yards(lp.x, lp.y, x, y) > 60 + 20 * math.max(0, t - lp.at) then r.trail = nil end
+    local tr = r.trail or {}
+    r.trail = tr
+    local near
+    for i = #tr, math.max(1, #tr - 2), -1 do
+        if yards(tr[i].x, tr[i].y, x, y) < TRAIL_STEP then near = tr[i]; break end
+    end
+    if near then near.at = t
+    else tr[#tr + 1] = { x = x, y = y, at = t } end
+    while #tr > TRAIL_POINTS or (#tr > 1 and t - tr[1].at > TRAIL_AGE) do table.remove(tr, 1) end
+end
+PM.AddPoint = addPoint
+
 local flush
 
 local function observe(unit)
@@ -176,6 +219,7 @@ local function observe(unit)
     local t = now()
     local r = seen[key] or { key = key }
     r.name, r.cls, r.level = name, cls or r.cls, level or r.level
+    addPoint(r, map, x, y, t)
     r.map, r.x, r.y, r.at, r.by = map, x, y, t, ns.meKey
     seen[key] = r
     changed()
@@ -261,6 +305,7 @@ local function onS(f, sender, senderKey)
             r.name = name:gsub("%-", " ")
             if cls ~= "" then r.cls = cls end
             if tonumber(level) then r.level = tonumber(level) end
+            addPoint(r, map, x, y, t)
             r.map, r.x, r.y, r.at, r.by = map, x, y, t, senderKey
             seen[key] = r
             changed()
@@ -365,7 +410,7 @@ end
 ---------------------------------------------------------------------------
 -- World map drawing (on MapWorld's root, like the guildie dots)
 ---------------------------------------------------------------------------
-local W = { marks = {}, quests = {}, pins = {}, shown = {}, areas = {} }
+local W = { marks = {}, quests = {}, pins = {}, shown = {}, areas = {}, lines = {}, arrows = {}, segs = {}, arrowAt = {} }
 
 local function newMark(root)
     local f = ns.NewFrame("Frame", root)
@@ -390,20 +435,158 @@ local function newQuest(root)
     return f
 end
 
+-- A sighting pin: black outline, then a dark red disc (groups, unknown
+-- class) or the class icon cut round, then the red ring, then the count.
 local function newPin(root)
     local f = ns.NewFrame("Frame", root)
     f:SetSize(PIN_SIZE, PIN_SIZE)
     f.outline = f:CreateTexture(nil, "ARTWORK", nil, 1)
-    f.outline:SetTexture(CIRCLE); f.outline:SetAllPoints(); f.outline:SetVertexColor(0, 0, 0, 0.9)
+    f.outline:SetTexture(CIRCLE); f.outline:SetPoint("TOPLEFT", -1, 1); f.outline:SetPoint("BOTTOMRIGHT", 1, -1)
+    f.outline:SetVertexColor(0, 0, 0, 0.9)
     f.fill = f:CreateTexture(nil, "ARTWORK", nil, 2)
-    f.fill:SetTexture(CIRCLE)
-    f.fill:SetPoint("TOPLEFT", 1.5, -1.5); f.fill:SetPoint("BOTTOMRIGHT", -1.5, 1.5)
-    f.fill:SetVertexColor(0.92, 0.12, 0.08, 1)
+    f.fill:SetTexture(CIRCLE); f.fill:SetAllPoints()
+    f.fill:SetVertexColor(0.22, 0.02, 0.01, 0.95)
+    f.icon = f:CreateTexture(nil, "ARTWORK", nil, 3)
+    f.icon:SetTexture(CLASS_ICONS)
+    f.icon:SetPoint("TOPLEFT", 1, -1); f.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+    pcall(function()
+        local m = f:CreateMaskTexture()
+        m:SetTexture(CIRCLE, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        m:SetAllPoints(f.icon)
+        f.icon:AddMaskTexture(m)
+    end)
+    f.ring = f:CreateTexture(nil, "ARTWORK", nil, 4)
+    f.ring:SetTexture(MEDIA .. "ring"); f.ring:SetAllPoints()
+    f.ring:SetVertexColor(RED[1], RED[2], RED[3], 1)
     f.count = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.count:SetPoint("LEFT", f, "RIGHT", 1, 0)
-    f.count:SetTextColor(1, 0.35, 0.25)
+    f.count:SetPoint("CENTER", 0, 0)
+    f.count:SetTextColor(1, 0.85, 0.8)
     f.kind = "pin"
     return f
+end
+
+-- Show a spot on its pin: one player with a known class gets the icon.
+local function setPin(f, g)
+    local one = #g.list == 1 and g.list[1]
+    local tc = one and one.cls and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[one.cls]
+    if tc then
+        local l, r, t, b = tc[1], tc[2], tc[3], tc[4]
+        local ix, iy = (r - l) * 0.06, (b - t) * 0.06      -- (in from the icon's own rim)
+        f.icon:SetTexCoord(l + ix, r - ix, t + iy, b - iy)
+        f.icon:Show()
+    else
+        f.icon:Hide()
+    end
+    f.count:SetText(#g.list > 1 and #g.list or "")
+end
+
+-- Trails: a pool of segment pairs (black under red) and arrowheads, on one
+-- frame under the pins. W.segs / W.arrowAt keep map fractions for re-zooms.
+local function trailFrame(root)
+    if not W.trails then
+        W.trails = ns.NewFrame("Frame", root)
+        W.trails:SetAllPoints(root)
+    end
+    if W.trails:GetParent() ~= root then W.trails:SetParent(root); W.trails:SetAllPoints(root) end
+    W.trails:SetFrameLevel(root:GetFrameLevel() + 4)
+    return W.trails
+end
+
+local function segment(i)
+    local sg = W.lines[i]
+    if sg then return sg end
+    local fr = W.trails
+    if not fr.CreateLine then return end
+    local sh = fr:CreateLine(nil, "ARTWORK", nil, 1)
+    local ln = fr:CreateLine(nil, "ARTWORK", nil, 2)
+    if not (sh and ln) then return end
+    sh:SetColorTexture(0, 0, 0, 1); sh:SetThickness(3.5)
+    ln:SetColorTexture(RED[1], RED[2], RED[3], 1); ln:SetThickness(1.8)
+    sg = { sh = sh, ln = ln }
+    W.lines[i] = sg
+    return sg
+end
+
+local function arrow(i)
+    local a = W.arrows[i]
+    if a then return a end
+    a = W.trails:CreateTexture(nil, "ARTWORK", nil, 3)
+    a:SetTexture(MEDIA .. "arrow")
+    a:SetSize(ARROW_SIZE, ARROW_SIZE)
+    a:SetVertexColor(RED[1], RED[2], RED[3], 1)
+    W.arrows[i] = a
+    return a
+end
+
+local atan2 = math.atan2 or math.atan
+
+local function placeTrails()
+    local w, h, root = W.w, W.h, W.root
+    for _, sg in ipairs(W.segs) do
+        local x1, y1, x2, y2 = sg.x1 * w, -sg.y1 * h, sg.x2 * w, -sg.y2 * h
+        for _, ln in ipairs({ sg.l.sh, sg.l.ln }) do
+            ln:SetStartPoint("TOPLEFT", root, x1, y1)
+            ln:SetEndPoint("TOPLEFT", root, x2, y2)
+        end
+    end
+    for _, at in ipairs(W.arrowAt) do
+        local dx, dy = (at.x - at.px) * w, (at.y - at.py) * h      -- (screen pixels, y down)
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d > 0 then
+            local ux, uy = dx / d, dy / d
+            local off = PIN_SIZE / 2 + ARROW_SIZE / 2
+            at.tex:ClearAllPoints()
+            at.tex:SetPoint("CENTER", root, "TOPLEFT", at.x * w + ux * off, -(at.y * h + uy * off))
+            at.tex:SetRotation(atan2(-dy, dx))
+            at.tex:Show()
+        else
+            at.tex:Hide()
+        end
+    end
+end
+
+-- The trails of the newest MAX_TRAILS spots seen within TRAIL_AGE. Each runs
+-- through its points to the pin; older segments are fainter.
+local function drawTrails(groups, root, t)
+    trailFrame(root)
+    W.segs, W.arrowAt = {}, {}
+    local nl, na = 0, 0
+    for _, g in ipairs(groups) do
+        if na >= MAX_TRAILS then break end
+        local tr = g.trail
+        if tr and t - g.at <= TRAIL_AGE then
+            local pts = {}
+            for _, p in ipairs(tr) do pts[#pts + 1] = p end
+            local last = pts[#pts]
+            if yards(last.x, last.y, g.x, g.y) >= 1 then pts[#pts + 1] = { x = g.x, y = g.y, at = g.at } end
+            if #pts >= 2 then
+                local fade = math.max(0.2, 1 - 0.8 * (t - g.at) / SHOW)
+                for i = 1, #pts - 1 do
+                    local sg = segment(nl + 1)
+                    if not sg then break end
+                    nl = nl + 1
+                    local f = 0.25 + 0.75 * i / (#pts - 1)
+                    sg.sh:SetAlpha(0.5 * fade * f); sg.ln:SetAlpha(fade * f)
+                    sg.sh:Show(); sg.ln:Show()
+                    W.segs[#W.segs + 1] = { l = sg, x1 = pts[i].x, y1 = pts[i].y, x2 = pts[i + 1].x, y2 = pts[i + 1].y }
+                end
+                na = na + 1
+                local a = arrow(na)
+                a:SetAlpha(fade)
+                local p = pts[#pts - 1]
+                W.arrowAt[#W.arrowAt + 1] = { tex = a, x = g.x, y = g.y, px = p.x, py = p.y }
+            end
+        end
+    end
+    for i = nl + 1, #W.lines do W.lines[i].sh:Hide(); W.lines[i].ln:Hide() end
+    for i = na + 1, #W.arrows do W.arrows[i]:Hide() end
+    placeTrails()
+end
+
+local function hideTrails()
+    for _, sg in ipairs(W.lines) do sg.sh:Hide(); sg.ln:Hide() end
+    for _, a in ipairs(W.arrows) do a:Hide() end
+    W.segs, W.arrowAt = {}, {}
 end
 
 -- The area of a hotspot, drawn on hover: a red outline over a black one (Line
@@ -498,6 +681,7 @@ function PM.HideWorld()
         for _, f in ipairs(list) do f:Hide(); f.item = nil end
     end
     showArea(nil)
+    hideTrails()
     W.shown, W.hot = {}, nil
     if W.tip and GameTooltip:GetOwner() == W.tip.owner then GameTooltip:Hide() end
     W.tip = nil
@@ -528,9 +712,10 @@ function PM.DrawWorld(root, map, w, h)
     for i, g in ipairs(groups) do
         local f = put(W.pins, i, newPin, g, g.x, g.y, 5)
         f:SetAlpha(math.max(0.2, 1 - 0.8 * (t - g.at) / SHOW))
-        f.count:SetText(#g.list > 1 and #g.list or "")
+        setPin(f, g)
     end
     for i = #groups + 1, #W.pins do W.pins[i]:Hide(); W.pins[i].item = nil end
+    drawTrails(groups, root, t)
     W.shown = shown
     if W.hot then showArea(W.hot) end
 end
@@ -540,6 +725,7 @@ function PM.PlaceWorld(w, h)
     if not W.root or not (w and h) then return end
     W.w, W.h = w, h
     for _, f in ipairs(W.shown) do if f.fx then place(f) end end
+    placeTrails()
     for _, a in pairs(W.areas) do if a.frame:IsShown() then placeArea(a, W.root, w, h) end end
 end
 

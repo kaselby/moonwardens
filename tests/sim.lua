@@ -2299,6 +2299,44 @@ do
     W.advance(0.1)
     check(not GameTooltip:IsShown(), "patrol mode: tooltip goes when the cursor leaves")
 
+    -- Pins: one player = class icon, a group = count, no icon
+    check(mpin.icon:IsShown() and mpin.icon._tc and math.abs(mpin.icon._tc[1] - 0.265) < 0.01 and mpin.count._text == "",
+        "sighting pin: one player shows the class icon")
+    check(not big.icon:IsShown() and big.count._text == 21, "sighting pin: a group shows the count, no icon")
+
+    -- Trails: a guildie follows Drog south; a line through where he was, arrow past the pin
+    local function shownLines() local n = 0; for _, sg in ipairs(PW.lines) do if sg.ln:IsShown() then n = n + 1 end end return n end
+    local function shownArrows() local n, a1 = 0; for _, a in ipairs(PW.arrows) do if a:IsShown() then n = n + 1; a1 = a1 or a end end return n, a1 end
+    check(shownLines() == 0 and shownArrows() == 0, "trails: none while nobody has moved")
+    check(#PM.Debug()["mok ironhide"].trail == 1, "trails: a jump across the zone (two far-apart reports) starts over")
+    for i, y in ipairs({ 0.70, 0.72, 0.74 }) do
+        recv(("S|1|1440|0.7000|%.4f|Drog-Skullcrusher:WARRIOR:30"):format(y), "Thalanor-Oakheart")
+        W.advance(12)
+    end
+    W.advance(0.3)
+    local drog = PM.Debug()["drog skullcrusher"]
+    check(drog and #drog.trail == 3, "trails: a point per move (" .. (drog and #drog.trail or 0) .. ")")
+    local na, a1 = shownArrows()
+    check(shownLines() == 2 and na == 1, "trails: 2 segments and an arrow (" .. shownLines() .. ", " .. na .. ")")
+    check(a1 and a1._rot and math.abs(a1._rot + math.pi / 2) < 0.01, "trails: the arrow points south (" .. tostring(a1 and a1._rot) .. ")")
+    check(PW.lines[1].ln._alpha < PW.lines[2].ln._alpha, "trails: older segments fainter")
+    -- two guildies watching from 30 yd apart don't zigzag it
+    local r = { key = "z", map = 1440 }
+    for i = 1, 6 do PM.AddPoint(r, 1440, 0.5 + (i % 2) * 0.005, 0.5, 1000 + i) end
+    check(#r.trail == 2, "trails: two watchers 30 yd apart give 2 points, not a zigzag (" .. #r.trail .. ")")
+    for i = 1, 12 do PM.AddPoint(r, 1440, 0.1, 0.1 + i * 0.01, 1000 + i) end
+    check(#r.trail == 8, "trails: at most 8 points")
+    PM.AddPoint(r, 1440, 0.9, 0.9, 1000 + 400)
+    check(#r.trail == 1, "trails: points older than 5 min dropped")
+    -- lots of Horde: at most 6 trails
+    for k = 1, 9 do
+        for i = 0, 2 do recv(("S|1|1440|%.4f|%.4f|Runner%d-Gor:ROGUE:30"):format(0.1 + k * 0.07, 0.2 + i * 0.01, k), "Thalanor-Oakheart") end
+    end
+    W.advance(0.3)
+    check(select(1, shownArrows()) == 6, "trails: at most 6 drawn with lots of Horde (" .. shownArrows() .. ")")
+    PM.PlaceWorld(800, 533)
+    check(PW.lines[1].ln._start ~= nil, "trails: re-placed after a zoom")
+
     -- Another map: no button, nothing drawn
     W.shownMap = 1439
     W.advance(0.3)
@@ -2308,6 +2346,7 @@ do
     -- Sightings fade, then go at 15 min
     W.advance(600, 30)
     check(big:IsShown() and big._alpha < 0.6, "sighting pin: fades with age (" .. tostring(big._alpha) .. ")")
+    check(shownLines() == 0 and shownArrows() == 0, "trails: gone after 5 min, pins stay")
     W.advance(330, 30)
     check(shown(PW.pins) == 0, "sighting pins: gone after 15 min")
     check(#PM.Recent() > 0, "sightings: still kept after 15 min")

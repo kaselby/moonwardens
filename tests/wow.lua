@@ -118,6 +118,9 @@ UISpecialFrames = {}
 SlashCmdList = {}
 RAID_CLASS_COLORS = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1 } end })
 SOUNDKIT = {}
+CLASS_ICON_TCOORDS = { WARRIOR = { 0, 0.25, 0, 0.25 }, SHAMAN = { 0.25, 0.49609375, 0.5, 0.75 }, WARLOCK = { 0.7421875, 0.98828125, 0.25, 0.5 } }
+function Widget:SetRotation(r) self._rot = r end
+function Widget:SetTexCoord(...) self._tc = { ... } end
 function PlaySound() end
 W.cursor = { 0, 0 }
 function GetCursorPosition() return W.cursor[1], W.cursor[2] end
