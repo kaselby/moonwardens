@@ -731,12 +731,26 @@ function AlertUI.Frames() return { raise = raise, officer = officer, mine = mine
 
 ---------------------------------------------------------------------------
 -- The alert button: opens the box (or, with a call open, ends nothing: it
--- says what's open). Our own art: a red megaphone in a red rounded square.
+-- says what's open). The Horn of Cenarius icon in an action-button frame.
 ---------------------------------------------------------------------------
 local abutton
 local function savePos()
     local p, _, rp, x, y = abutton:GetPoint()
     ns.db.alertButtonPos = { p, rp, x, y }
+end
+
+-- The Horn of Cenarius (Kira, 12-26): its icon, or the old horn if this
+-- client doesn't have that one.
+local function horn()
+    local paths = { "Interface\\Icons\\INV_Misc_Horn_05", "Interface\\Icons\\INV_Misc_Horn_01" }
+    if GetFileIDFromPath then
+        for _, p in ipairs(paths) do
+            local ok, id = pcall(GetFileIDFromPath, p)
+            if ok and id then return p end
+        end
+        return paths[#paths]
+    end
+    return paths[1]
 end
 
 local function buildButton()
@@ -751,15 +765,19 @@ local function buildButton()
     abutton:RegisterForDrag("LeftButton")
     abutton:RegisterForClicks("LeftButtonUp")
     local icon = abutton:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert")
+    icon:SetTexture(horn())
+    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)       -- (in from the icon's own edge)
     icon:SetAllPoints()
+    local frame = abutton:CreateTexture(nil, "OVERLAY", nil, -1)
+    frame:SetTexture("Interface\\Buttons\\UI-Quickslot2")   -- (the action button's frame)
+    frame:SetSize(42 * 64 / 36, 42 * 64 / 36); frame:SetPoint("CENTER", 0, -1)
     abutton.border = abutton:CreateTexture(nil, "OVERLAY")
     abutton.border:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert_glow")
     abutton.border:SetBlendMode("ADD")
     abutton.border:SetSize(64, 64); abutton.border:SetPoint("CENTER")
     local hl = abutton:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert")
-    hl:SetAllPoints(); hl:SetBlendMode("ADD"); hl:SetAlpha(0.35)
+    hl:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+    hl:SetAllPoints(); hl:SetBlendMode("ADD")
     abutton:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 1, -1); icon:SetPoint("BOTTOMRIGHT", 1, -1) end)
     abutton:SetScript("OnMouseUp", function() icon:ClearAllPoints(); icon:SetAllPoints() end)
     abutton:SetScript("OnClick", function() ns.guard(AlertUI.OpenRaise, "raise")() end)
