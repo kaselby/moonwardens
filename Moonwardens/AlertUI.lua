@@ -614,6 +614,11 @@ local function buildGlow()
     glow:SetAllPoints(UIParent)
     glow:SetFrameStrata("BACKGROUND")
     glow:Hide()
+    -- (fades and hides itself: nothing else has to remember to)
+    glow:SetScript("OnUpdate", function(self)
+        local left = (self.untilT or 0) - ns.now()
+        if left <= 0 then self:Hide() else self:SetAlpha(math.min(1, left / GLOW_TIME)) end
+    end)
     local function edge(p1, p2, w, h, orient, flip)
         local t = glow:CreateTexture(nil, "BACKGROUND")
         t:SetPoint(p1); t:SetPoint(p2)
@@ -651,6 +656,7 @@ local function updateBanner(open, t)
     if not s then
         if banner then banner:Hide() end
         if bar then bar:Hide() end
+        if glow then glow:Hide() end     -- (the call ended inside its 10 s: the glow went with it)
         return
     end
     local v = vw(s.id)
@@ -691,6 +697,7 @@ local function updateBanner(open, t)
     -- The glow: level 3, for its first 10 s.
     if s.level == 3 and v.glowAt and ns.now() - v.glowAt < GLOW_TIME then
         if not glow then buildGlow() end
+        glow.untilT = v.glowAt + GLOW_TIME
         glow:SetAlpha(1 - (ns.now() - v.glowAt) / GLOW_TIME)
         glow:Show()
     elseif glow then
