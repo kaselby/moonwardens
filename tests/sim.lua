@@ -2103,6 +2103,20 @@ do
     W.advance(2, 0.5)
     check(not tf:IsShown(), "patrols: the tracker goes when the patrol ends")
     check(kindOf(d, b, ns.meKey) == "done", "patrols: the half hour I was out counts (solid)")
+    -- Local time (12-27): the board in my clock; the same half hour, keyed the view's way
+    do
+        ns.db.patrolLocalTime = true
+        PUI.TimeChanged(); W.advance(0.5, 0.5)
+        local voff = PUI.ViewOffset()
+        local u = os.date("!*t", t); u.isdst = os.date("*t", t).isdst
+        local want = t - os.time(u)
+        check(voff == want and voff ~= P.Offset(), "local time: the view's offset is my clock's (" .. tostring(voff) .. " vs realm " .. tostring(P.Offset()) .. ")")
+        check(kindOf(P.DayOf(t, voff), P.BlockOf(t, voff), ns.meKey) == "done", "local time: my half hour still counts, in my day's rows")
+        check(PUI.Page().clock:GetText():find("^your time"), "local time: the clock says your time")
+        PUI.Page().clockButton:GetScript("OnClick")(PUI.Page().clockButton)
+        W.advance(0.5, 0.5)
+        check(ns.db.patrolLocalTime == false and PUI.ViewOffset() == P.Offset() and PUI.Page().clock:GetText():find("^server time"), "local time: clicking the clock goes back to server time")
+    end
     PUI.Refresh(); W.advance(0.5, 0.5)
     check(top.button:GetText() == "Start Patrol" and top.weekLine:GetText():find("you |cffffd100", 1, true), "patrols strip: Start Patrol again; the week in hours (" .. tostring(top.weekLine:GetText()) .. ")")
     local last = P.Events()[#P.Events()]

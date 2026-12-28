@@ -3,7 +3,7 @@
 local W = { clock = 0, timers = {}, sent = {}, events = {}, frames = {}, prints = {} }
 unpack = unpack or table.unpack
 function GetTime() return W.clock end
-function time() return 1700000000 + math.floor(W.clock) end
+function time(tbl) if tbl then return os.time(tbl) end return 1700000000 + math.floor(W.clock) end
 function GetServerTime() return time() end
 date = os.date
 function strsplit(sep, s)

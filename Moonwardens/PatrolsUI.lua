@@ -116,8 +116,28 @@ local function military()
     local v = ns.try(GetCVar, "timeMgrUseMilitaryTime")
     return v == "1" or v == 1 or v == true
 end
+-- The tab's clock: the realm's (server time), or mine if Settings says so
+-- (db.patrolLocalTime, Kira 12-27). Display only: the record and the
+-- credit stay realm time. A local offset off the half hour (UTC+5:45) can't
+-- line up with the half hours: server time then.
+local function localOffset(t)
+    t = t or time()
+    local u, l = date("!*t", t), date("*t", t)
+    if type(u) ~= "table" or type(l) ~= "table" then return nil end
+    u.isdst = l.isdst
+    local off = t - time(u)
+    if off % 1800 ~= 0 then return nil end
+    return off
+end
+local function usingLocal() return ns.db.patrolLocalTime == true and localOffset() ~= nil end
+local function viewOff()
+    if usingLocal() then return localOffset() end
+    return P.Offset()
+end
+PUI.ViewOffset = viewOff
+
 local function hm(t)
-    local s = t + P.Offset()
+    local s = t + viewOff()
     if military() then return date("!%H:%M", s) end
     local out = date("!%I:%M %p", s):gsub("^0", "")
     return out
@@ -155,12 +175,12 @@ local function autoJoinOn() return ns.db.patrolAutoJoin ~= false end
 local ORDER = { out = 1, done = 2, part = 3, plan = 4, noshow = 5 }
 
 function PUI.DayBlocks(d)
-    local off = P.Offset()
+    local off = viewOff()
     local from = P.DayStart(d, off)
     local to = from + 86400
     local t = P.Now()
     local nowBlock = P.BlockOf(t, off)
-    local cov = P.Coverage(from, to)
+    local cov = P.Coverage(from, to, off)
     local outNow = {}
     for _, s in ipairs(P.OutNow()) do outNow[s.who] = s end
     local blocks = {}
@@ -365,7 +385,7 @@ end
 local function askCancel(sign)
     ns.Dialog.Show({
         title = "Cancel this sign-up?",
-        text = ("%s, %s - %s"):format(dayName(P.DayOf(sign.from), "%A %b %d"), hm(sign.from), hm(sign.to)),
+        text = ("%s, %s - %s"):format(dayName(P.DayOf(sign.from, viewOff()), "%A %b %d"), hm(sign.from), hm(sign.to)),
         accept = "Cancel sign-up", cancel = "Keep it", noEscape = false, width = 320,
         anchor = page and page:IsVisible() and page or nil,
         onAccept = function()
@@ -590,7 +610,7 @@ end
 ---------------------------------------------------------------------------
 -- The right column: day title, week strip, the day's half hours
 ---------------------------------------------------------------------------
-local function today() return P.DayOf(P.Now()) end
+local function today() return P.DayOf(P.Now(), viewOff()) end
 local function weekOfDay(d) return P.WeekOf(d) end
 local function lastDay() return P.WeekOf(today()) + 13 end   -- (the end of next week: the sign-up horizon)
 
@@ -600,7 +620,7 @@ local function earliestDay()
         local t = e.from or e.at
         if t and (not first or t < first) then first = t end
     end
-    return first and P.DayOf(first) or today()
+    return first and P.DayOf(first, viewOff()) or today()
 end
 
 local function pickDay(d)
@@ -709,7 +729,7 @@ local function signFromDrag()
     markDrag()
     if not (d and d.over) then return end
     local lo, hi = rowsBetween(d.from, d.over)
-    local off = P.Offset()
+    local off = viewOff()
     local s, why = P.SignUp(P.BlockStart(lo, off), P.BlockStart(hi + 1, off))
     if s then
         PlaySound(SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_OPEN or 844)
@@ -741,7 +761,7 @@ local function hookSign(r)
     local function enter(self)
         if self == r.sign and not drag and r.future then
             r.sign.label:SetTextColor(0.85, 1, 0.6)
-            tip(r.sign, { "Sign up", ("Patrol %s - %s on %s."):format(hm(r.blockStart), hm(r.blockStart + P.BLOCK), dayName(P.DayOf(r.blockStart), "%A")),
+            tip(r.sign, { "Sign up", ("Patrol %s - %s on %s."):format(hm(r.blockStart), hm(r.blockStart + P.BLOCK), dayName(P.DayOf(r.blockStart, viewOff()), "%A")),
                 { "Hold and drag down the rows for longer.", 0.6, 0.6, 0.6 } })
         end
     end
@@ -764,6 +784,27 @@ local function buildRight(f, x, w, h, y)
     f.title:SetPoint("TOPLEFT", 0, -2)
     f.clock = text(R, "GameFontHighlightSmall", GREY, "RIGHT")
     f.clock:SetPoint("TOPRIGHT", 0, -6)
+    -- (click the clock: server time <-> my time; the same setting as Settings')
+    local cb = CreateFrame("Button", nil, R)
+    cb:SetPoint("TOPRIGHT", f.clock, "TOPRIGHT", 4, 4)
+    cb:SetPoint("BOTTOMLEFT", f.clock, "BOTTOMLEFT", -4, -4)
+    cb:SetScript("OnClick", function()
+        ns.db.patrolLocalTime = not (ns.db.patrolLocalTime == true)
+        ns.fire("SETTINGS", "patrolLocalTime")
+        PUI.TimeChanged()
+        PlaySound(SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or 856)
+    end)
+    cb:SetScript("OnEnter", function(self)
+        if ns.db.patrolLocalTime == true and not usingLocal() then
+            tip(self, { "Server time", "Your clock is off the half hour from the server's, so the board stays in server time." }, "ANCHOR_BOTTOM")
+        else
+            tip(self, { usingLocal() and "Your time" or "Server time",
+                usingLocal() and "Times on this board are in your computer's time. Click for server time."
+                    or "Times on this board are server time. Click for your own time." }, "ANCHOR_BOTTOM")
+        end
+    end)
+    cb:SetScript("OnLeave", untip)
+    f.clockButton = cb
 
     -- The week strip: Mon .. Sun, with arrows to the weeks either side.
     local stripY = -26
@@ -834,7 +875,14 @@ local function buildRight(f, x, w, h, y)
 end
 
 local sayToken = 0
-function PUI.Page() return page end   -- (tests)
+function PUI.Page() return page end
+
+-- Settings flipped server/local time: the same moment, so the same day stays picked.
+function PUI.TimeChanged()
+    state.day = today()
+    state.scrollFor = nil
+    PUI.Refresh()
+end   -- (tests)
 function PUI.Say(msg, r, g, b)
     if not page then return end
     sayToken = sayToken + 1
@@ -852,10 +900,10 @@ function PUI.Say(msg, r, g, b)
 end
 
 local function refreshStrip(f)
-    local off = P.Offset()
+    local off = viewOff()
     local mon = weekOfDay(state.day)
     local from = P.DayStart(mon, off)
-    local cov = P.Coverage(from, from + 7 * 86400)
+    local cov = P.Coverage(from, from + 7 * 86400, off)
     local td = today()
     for i, b in ipairs(f.days) do
         local d = mon + i - 1
@@ -894,7 +942,7 @@ end
 
 local function refreshRows(f)
     local blocks, first, nowBlock = PUI.DayBlocks(state.day)
-    local off = P.Offset()
+    local off = viewOff()
     local y = 0
     local nowY
     local firstBusyY
@@ -982,7 +1030,7 @@ end
 local function refreshRight(f)
     if not state.day then state.day = today() end
     f.title:SetText("Patrols  \194\183  " .. dayName(state.day))
-    f.clock:SetText("server time " .. hm(P.Now()))
+    f.clock:SetText((usingLocal() and "your time " or "server time ") .. hm(P.Now()))
     refreshStrip(f)
     refreshRows(f)
 end
@@ -1004,7 +1052,7 @@ local function build(f)
         acc = 0
         if full >= 15 then full = 0; PUI.Refresh(); return end
         ns.guard(refreshStatus, "patrol status")(f)
-        f.clock:SetText("server time " .. hm(P.Now()))
+        f.clock:SetText((usingLocal() and "your time " or "server time ") .. hm(P.Now()))
     end)
     f:HookScript("OnShow", function() state.scrollFor = nil end)
     f:SetScript("OnHide", function() untip(); drag = nil end)
@@ -1031,6 +1079,13 @@ function PUI.Refresh()
 end
 
 function PUI.Page() return page end
+
+-- Settings flipped server/local time: the same moment, so the same day stays picked.
+function PUI.TimeChanged()
+    state.day = today()
+    state.scrollFor = nil
+    PUI.Refresh()
+end
 
 function P.Open()
     state.day = today()

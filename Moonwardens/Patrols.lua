@@ -167,8 +167,8 @@ end
 
 -- Seconds out in each block: who -> block -> seconds (overlaps merged, so a
 -- span heard twice, or an officer's add over a span, never counts twice).
-function Patrols.Coverage(from, to)
-    local off = offset()
+function Patrols.Coverage(from, to, off)
+    off = off or offset()        -- (the Patrols tab passes its view's: local time if that's on)
     local by = {}
     for _, s in ipairs(Patrols.Spans(nil, from, to)) do
         by[s.who] = by[s.who] or {}
