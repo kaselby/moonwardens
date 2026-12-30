@@ -2150,6 +2150,48 @@ do
     ns.fire("LEDGER")
 end
 
+-- Makers send their own recent events again after a login (12-30): a
+-- catch-up from one guildie can't bring what they never had.
+do
+    local me, t = ns.meKey, GetServerTime()
+    local B = ns.Badges
+    local L = ns.db.ledger
+    local at = math.max(t - 3600, B.FRESH_START + 1)
+    L.rm1 = { id = "rm1", kind = "request", at = at, by = me, who = me, badge = "sr", n = 1, note = "x" }
+    L.rm2 = { id = "rm2", kind = "request", at = at, by = "thalanor oakheart", who = "thalanor oakheart", badge = "sr", n = 1, note = "x" }
+    L.rm3 = { id = "rm3", kind = "request", at = t - 4 * 86400, by = me, who = me, badge = "sr", n = 1, note = "x" }
+    local before = #W.sent
+    ns.Ledger.ResendMine()
+    W.advance(30, 0.25)
+    local got = {}
+    for i = before + 1, #W.sent do
+        local m = W.sent[i]
+        if m.ch == "GUILD" and m.m:sub(1, 3) == "BL|" then got[({ strsplit("|", m.m) })[3]] = true end
+    end
+    check(got.rm1 and not got.rm2 and not got.rm3, "ledger 12-30: my own of the last 3 days sent again, not others', not older")
+    L.rm1, L.rm2, L.rm3 = nil, nil, nil
+
+    local P = ns.Patrols
+    local ps = ns.db.patrols
+    ps.ra1 = { id = "ra1", kind = "sign", at = t - 3600, who = me, from = t + 3600, to = t + 5400 }
+    ps.ra2 = { id = "ra2", kind = "cancel", at = t - 3000, who = me, ref = "ra1" }
+    ps.ra3 = { id = "ra3", kind = "sign", at = t - 3600, who = "thalanor oakheart", from = t + 3600, to = t + 5400 }
+    ps.ra4 = { id = "ra4", kind = "span", at = t - 3600, who = me, from = t - 4000, to = t - 3600, ref = "x" }
+    ps.sh9 = { id = "sh9", kind = "sign", at = t - 3600, who = me, from = t + 3600, to = t + 5400 }
+    ps.ra5 = { id = "ra5", kind = "sign", at = t - 4 * 86400, who = me, from = t + 3600, to = t + 5400 }
+    before = #W.sent
+    P.ResendMine()
+    W.advance(30, 0.25)
+    got = {}
+    for i = before + 1, #W.sent do
+        local m = W.sent[i]
+        if m.ch == "GUILD" and m.m:sub(1, 3) == "PE|" then got[({ strsplit("|", m.m) })[3]] = true end
+    end
+    check(got.ra1 and got.ra2 and not got.ra3 and not got.ra4 and not got.sh9 and not got.ra5,
+        "patrol 12-30: my sign-ups and cancels of the last 3 days sent again; not others', spans, the sheet's, older")
+    for _, k in ipairs({ "ra1", "ra2", "ra3", "ra4", "sh9", "ra5" }) do ps[k] = nil end
+end
+
 -- The Patrols tab, the tracker, "Still on patrol?", reminders
 do
     local P, PUI = ns.Patrols, ns.PatrolsUI

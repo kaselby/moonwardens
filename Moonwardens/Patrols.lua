@@ -709,6 +709,26 @@ local function onPE(f, sender, key, channel)
     add(e)
 end
 
+-- After a login, my own sign-ups and cancels (an officer: adds and
+-- strikes too) of the last 3 days go to the guild again: they're what put
+-- names on the schedule, and a catch-up from a guildie who never had one
+-- can't bring it (see Ledger.ResendMine). Not the sheet's: every client
+-- makes those itself. Not spans: too many, and they're heard as they go.
+local RESEND_BACK = 3 * 86400
+function Patrols.ResendMine()
+    if not (IsInGuild() and ns.meKey) then return 0 end
+    local cut = now() - RESEND_BACK
+    local list = {}
+    for id, e in pairs(store()) do
+        local mineKind = ((e.kind == "sign" or e.kind == "cancel") and e.who == ns.meKey)
+            or ((e.kind == "add" or e.kind == "strike") and e.by == ns.meKey)
+        if mineKind and e.at > cut and id:sub(1, 2) ~= "sh" then list[#list + 1] = e end
+    end
+    table.sort(list, function(a, b) return a.at < b.at end)
+    for _, e in ipairs(list) do ns.Comm.Send(fields(e), "GUILD") end
+    return #list
+end
+
 local function newest()
     local t = 0
     for _, e in pairs(store()) do if e.at > t then t = e.at end end
@@ -856,6 +876,7 @@ ns.onLogin(function()
     ns:On("PLAYER_LOGOUT", onLogout)
     ns.every(5, Patrols.Tick, "patrol tick")
     ns.after(22, function() Patrols.AskCatchUp() end, "patrol catch-up")
+    ns.after(40, function() Patrols.ResendMine() end, "patrol resend mine")
     local lastImport = -60
     ns.listen("ROSTER", function()
         if ns.now() - lastImport < 60 then return end

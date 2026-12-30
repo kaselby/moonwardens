@@ -612,6 +612,23 @@ local function askCatchUp(since)
 end
 Ledger.AskCatchUp = askCatchUp
 
+-- After a login, my own events of the last LOOKBACK go to the guild again.
+-- A catch-up comes from one guildie, picked by name: if they never had an
+-- event (made with nobody else on, or all who had it logged off before
+-- the next came on), no catch-up brings it. Its maker always has it.
+-- Those already holding it drop it by id. A few a login, most days none.
+function Ledger.ResendMine()
+    if not (IsInGuild() and ns.meKey) then return 0 end
+    local cut = (ns.try(GetServerTime) or time()) - LOOKBACK
+    local list = {}
+    for _, e in pairs(store()) do
+        if e.by == ns.meKey and e.at > cut then list[#list + 1] = e end
+    end
+    table.sort(list, function(a, b) return a.at < b.at end)
+    for _, e in ipairs(list) do ns.Comm.Send(fields(e), "GUILD") end
+    return #list
+end
+
 ns.tests.badges = { allowed = function() return Ledger.TestAllowed() end, usage = "on | off | clear", help = "badge test mode: awards stay on this client (officers and testers)", fn = function(rest)
     local arg = (rest or ""):lower():match("%S+") or ""
     if not Ledger.TestAllowed() then
@@ -650,6 +667,7 @@ ns.onLogin(function()
     prune()
     loginNewest = newest()
     ns.after(20, function() askCatchUp() end, "ledger catch-up")
+    ns.after(40, function() Ledger.ResendMine() end, "ledger resend mine")
     ns.after(25, Ledger.CheckClaims, "badge claims")
     ns.every(60, Ledger.CheckClaims, "badge claims")
 end, "ledger")
