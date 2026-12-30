@@ -2055,6 +2055,77 @@ do
     W.map, W.pos = nil, nil
 end
 
+-- Patrols, 12-29 reports (people "out" long after they ended): an end that
+-- never arrives can't keep a session going on chatter; a newer session
+-- ends an older one; ends go twice; the catch-up fills a whole gap.
+do
+    local P = ns.Patrols
+    local function outKeys()
+        local o = {}
+        for _, s in ipairs(P.OutNow()) do o[s.who] = (o[s.who] or 0) + 1 end
+        return o
+    end
+    local t = GetServerTime()
+    recv(("PE|1|cs1|live|%d|caelith shade|%d||||"):format(t, t), "Caelith-Shade")
+    check(outKeys()["caelith shade"] == 1, "patrol 12-29: a guildie's live puts them out")
+    -- (their end lost; they stay online, sending other things)
+    for _ = 1, 20 do W.advance(60, 5); recv("ZZ|1|chatter", "Caelith-Shade") end
+    check(not outKeys()["caelith shade"], "patrol 12-29: 20 min of other messages, no patrol news: not out")
+    -- (patrol news does keep them out)
+    local t2 = GetServerTime()
+    recv(("PE|1|cs2|live|%d|caelith shade|%d||||"):format(t2, t2), "Caelith-Shade")
+    for _ = 1, 4 do W.advance(300, 5); recv("PZ|1|Astranaar", "Caelith-Shade") end
+    check(outKeys()["caelith shade"] == 1, "patrol 12-29: 20 min of PZ keeps them out, once (the newer session only)")
+    -- (an older session with no end, made out by a newer one)
+    recv(("PE|1|cs0|live|%d|caelith shade|%d||||"):format(t - 3600, t - 3600), "Caelith-Shade")
+    check(outKeys()["caelith shade"] == 1 and P.OutNow()[1].sid == "cs2", "patrol 12-29: the newest session is the one out")
+    recv(("PE|1|cs3|end|%d|caelith shade||%d|cs2||"):format(GetServerTime(), GetServerTime()), "Caelith-Shade")
+    check(not outKeys()["caelith shade"], "patrol 12-29: ended")
+
+    -- My end goes now, and again 45 s later.
+    W.map, W.pos = 1440, { 0.6, 0.5 }
+    local s = P.Start()
+    W.advance(5, 0.5)
+    local n0 = 0
+    local function ends()
+        local n = 0
+        for _, m in ipairs(W.sent) do if m.m:find("|end|", 1, true) and m.m:find(s.sid, 1, true) then n = n + 1 end end
+        return n
+    end
+    P.End()
+    check(ends() == 1, "patrol 12-29: end sent at once (" .. ends() .. ")")
+    W.advance(50, 0.5)
+    check(ends() == 2, "patrol 12-29: end sent again (" .. ends() .. ")")
+    W.map, W.pos = nil, nil
+
+    -- Catch-up: oldest first, a full batch asks again from its end.
+    local before = #W.sent
+    recv("PEQ|1|0", "Thalanor-Oakheart")
+    W.advance(200, 0.25)
+    local ats = {}
+    for i = before + 1, #W.sent do
+        local m = W.sent[i]
+        if m.ch == "WHISPER" and m.m:sub(1, 3) == "PE|" then ats[#ats + 1] = tonumber(({ strsplit("|", m.m) })[5]) end
+    end
+    local sorted = #ats > 1
+    for i = 2, #ats do if ats[i] < ats[i - 1] then sorted = false end end
+    check(sorted, "patrol 12-29: catch-up sent oldest first (" .. #ats .. ")")
+    local function peqs() return countSent("PEQ") end
+    local q0 = peqs()
+    P.AskCatchUp()
+    W.advance(1, 0.25)
+    check(peqs() == q0 + 1, "patrol 12-29: asked")
+    for i = 1, 400 do
+        W.fire("CHAT_MSG_ADDON", "MWG1", ("PE|1|cu%d|span|%d|thalanor oakheart|%d|%d|x||"):format(i, 1000 + i, 1000 + i, 1060 + i), "WHISPER", "Thalanor-Oakheart")
+    end
+    W.advance(160, 1)
+    local last = lastSent("PEQ")
+    check(peqs() == q0 + 2 and last and last.m == "PEQ|1|" .. (1400 - 60), "patrol 12-29: a full batch asks again from its end: " .. tostring(last and last.m))
+    W.advance(160, 1)
+    check(peqs() == q0 + 2, "patrol 12-29: a short batch doesn't ask again")
+    for i = 1, 400 do ns.db.patrols["cu" .. i] = nil end
+end
+
 -- The Patrols tab, the tracker, "Still on patrol?", reminders
 do
     local P, PUI = ns.Patrols, ns.PatrolsUI

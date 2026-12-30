@@ -107,6 +107,17 @@ local function publish(e, nowSend)
     return e
 end
 
+-- The words that end or take back something (end, cancel, strike): at once,
+-- past any queue, and again a little later. Lost, they leave a patrol "out"
+-- on others' screens for hours, or a sign-up standing (12-29). Dupes are
+-- dropped by id.
+local RESEND = 45
+local function publishSure(e)
+    publish(e, true)
+    ns.after(RESEND, function() ns.Comm.Send(fields(e), "GUILD") end, "patrol resend")
+    return e
+end
+
 local function make(kind, t)
     t = t or {}
     t.id, t.kind, t.at = newId(), kind, t.at or now()
@@ -301,7 +312,7 @@ function Patrols.Cancel(signId)
     local s = Patrols.Find(signId)
     if not (s and s.kind == "sign" and s.who == ns.meKey) then return nil, "That isn't your sign-up." end
     if cancelled()[signId] then return nil, "Already cancelled." end
-    return publish(make("cancel", { ref = signId }))
+    return publishSure(make("cancel", { ref = signId }))
 end
 
 -- My sign-ups still to come, soonest first.
@@ -337,20 +348,34 @@ function Patrols.Strike(id, note)
     if struck()[id] then return nil, "Already struck." end
     note = clean(note, NOTE_MAX)
     if note == "" then return nil, "Say why." end
-    return publish(make("strike", { by = ns.meKey, who = e.who, ref = id, note = note }))
+    return publishSure(make("strike", { by = ns.meKey, who = e.who, ref = id, note = note }))
 end
 
 ---------------------------------------------------------------------------
 -- Who's out now
 ---------------------------------------------------------------------------
--- Sessions running: { who, sid, since, last }, longest out first.
+-- Patrol news from a guildie (their live, span, PZ, PJ): key -> GetTime.
+-- Only this keeps their session "out": not just any message from them
+-- (12-29: an end that never arrived kept people out for as long as they
+-- were online, a chip moving on through every half hour).
+local patrolHeard = {}
+Patrols.patrolHeard = patrolHeard
+
+-- Sessions running: { who, sid, since, last }, longest out first. One
+-- each: a guildie's newer session means their older one is over.
 function Patrols.OutNow()
     local t = now()
-    local sessions = {}
+    local sessions, newestOf = {}, {}
     for _, e in pairs(store()) do
         if e.kind == "live" then
-            sessions[e.id] = sessions[e.id] or { who = e.who, sid = e.id, since = e.from or e.at, last = e.at }
+            local s = { who = e.who, sid = e.id, since = e.from or e.at, last = e.at }
+            sessions[e.id] = s
+            local n = newestOf[e.who]
+            if not n or s.since > n.since or (s.since == n.since and s.sid > n.sid) then newestOf[e.who] = s end
         end
+    end
+    for id, s in pairs(sessions) do
+        if newestOf[s.who] ~= s then sessions[id] = nil end
     end
     for _, e in pairs(store()) do
         local s = e.ref and sessions[e.ref]
@@ -361,7 +386,7 @@ function Patrols.OutNow()
     end
     local out = {}
     for _, s in pairs(sessions) do
-        local heard = ns.Comm.lastHeard[s.who]
+        local heard = patrolHeard[s.who]
         local last = s.last
         if s.who ~= ns.meKey and heard then last = math.max(last, t - (ns.now() - heard)) end
         if s.who == ns.meKey then
@@ -423,7 +448,7 @@ function Patrols.End(at, nowSend)
     if not s then return nil, "You're not on patrol." end
     at = at or now()
     closeStretch(s, at, nowSend)
-    publish(make("end", { ref = s.sid, to = at }), nowSend)
+    publishSure(make("end", { ref = s.sid, to = at }))
     setMine(nil)
     ns.fire("PATROL_STATE", "end")
     return true
@@ -533,6 +558,7 @@ local function onPZ(f, sender, key)
     local t = f[3]
     if not key or type(t) ~= "string" or t == "" then return end
     where[key] = { text = clean(t, 40), at = ns.now() }
+    patrolHeard[key] = ns.now()
     ns.fire("PATROL_WHERE", key)
 end
 
@@ -617,6 +643,7 @@ local function onPJ(f, sender, key)
     local sid, g = f[3], f[4] == "1"
     if not key or type(sid) ~= "string" then return end
     joinState[key] = { sid = sid, grouped = g, at = ns.now() }
+    patrolHeard[key] = ns.now()
     if g or invitedFor[sid] then return end
     -- (a moment's wait: the leader's client goes first if it's quicker,
     -- and a live event sent just before has time to arrive)
@@ -658,6 +685,13 @@ local function decode(f)
     return e
 end
 
+-- Catching up (AskCatchUp): what came by whisper since I asked.
+local catch = { got = 0, newest = 0, rounds = 0 }
+local function catchHeard(e)
+    catch.got = catch.got + 1
+    if e.at > catch.newest then catch.newest = e.at end
+end
+
 local function onPE(f, sender, key, channel)
     local e = decode(f)
     if not e then return end
@@ -669,6 +703,9 @@ local function onPE(f, sender, key, channel)
     elseif channel == "GUILD" and e.who ~= key then
         return
     end
+    if channel == "GUILD" and (e.kind == "live" or e.kind == "span") then patrolHeard[key] = ns.now() end
+    if channel == "GUILD" and e.kind == "end" then patrolHeard[key] = nil end
+    if channel == "WHISPER" then catchHeard(e) end
     add(e)
 end
 
@@ -696,17 +733,33 @@ local function onPEQ(f, sender, key)
     if repliers(key)[1] ~= ns.meKey then return end
     local list = {}
     for _, e in pairs(store()) do if e.at > since then list[#list + 1] = e end end
-    table.sort(list, function(a, b) return a.at > b.at end)
+    -- (oldest first: a full batch, and the asker asks again from its end)
+    table.sort(list, function(a, b) return a.at < b.at end)
     local to = ns.address(sender)
     if not to then return end
-    for i = math.min(#list, CATCHUP_MAX), 1, -1 do ns.Comm.Send(fields(list[i]), "WHISPER", to) end
+    for i = 1, math.min(#list, CATCHUP_MAX) do ns.Comm.Send(fields(list[i]), "WHISPER", to) end
 end
 
-function Patrols.AskCatchUp()
+-- From the newest event I had when I logged in, not the newest now: in the
+-- 22 s before asking, a guildie's span can arrive, and asking after it
+-- skipped all I'd missed (12-29: 112 of Kira's spans had no session).
+local loginNewest
+local CATCH_WAIT, CATCH_ROUNDS = 150, 6
+function Patrols.AskCatchUp(since)
     if not IsInGuild() then return end
-    local n = newest()
-    local since = n > 0 and math.max(0, n - 60) or (now() - FIRST_ASK)
+    if not since then
+        local n = loginNewest or newest()
+        since = n > 0 and math.max(0, n - 60) or (now() - FIRST_ASK)
+        catch.rounds = 0
+    end
+    catch.got, catch.newest, catch.rounds = 0, 0, catch.rounds + 1
     ns.Comm.Send({ "PEQ", ns.Comm.PROTO, since }, "GUILD")
+    ns.after(CATCH_WAIT, function()
+        -- (a full batch: there may be more)
+        if catch.got >= CATCHUP_MAX and catch.rounds < CATCH_ROUNDS then
+            Patrols.AskCatchUp(math.max(0, catch.newest - 60))
+        end
+    end, "patrol catch-up more")
 end
 
 ---------------------------------------------------------------------------
@@ -798,10 +851,11 @@ ns.onLogin(function()
         if k == "start" then sendJoin() end
     end)
     store()
+    loginNewest = newest()
     resumeAfterLogin()
     ns:On("PLAYER_LOGOUT", onLogout)
     ns.every(5, Patrols.Tick, "patrol tick")
-    ns.after(22, Patrols.AskCatchUp, "patrol catch-up")
+    ns.after(22, function() Patrols.AskCatchUp() end, "patrol catch-up")
     local lastImport = -60
     ns.listen("ROSTER", function()
         if ns.now() - lastImport < 60 then return end
