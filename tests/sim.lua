@@ -2126,6 +2126,30 @@ do
     for i = 1, 400 do ns.db.patrols["cu" .. i] = nil end
 end
 
+-- Ledger catch-up (12-29): asked from 3 days back at least (not from the
+-- newest heard), and again while a batch comes full.
+do
+    local B = ns.Badges
+    local function lastBLQ() local m = lastSent("BLQ"); return m and tonumber(({ strsplit("|", m.m) })[3]) end
+    local q0 = countSent("BLQ")
+    ns.Ledger.AskCatchUp()
+    W.advance(1, 0.25)
+    local since = lastBLQ()
+    check(countSent("BLQ") == q0 + 1 and since and since <= GetServerTime() - 3 * 86400 - 60,
+        "ledger 12-29: asked from 3 days back: " .. tostring(since and GetServerTime() - since))
+    local top = B.FRESH_START + 90000
+    for i = 1, 400 do
+        local m = ("BL|1|lq%d|request|%d|%s|thalanor oakheart|sr|1||||x|"):format(i, top - 400 + i, "thalanor oakheart")
+        W.fire("CHAT_MSG_ADDON", "MWG1", m, "WHISPER", "Thalanor-Oakheart")
+    end
+    W.advance(160, 1)
+    check(countSent("BLQ") == q0 + 2 and lastBLQ() == top - 60, "ledger 12-29: a full batch asks again from its end: " .. tostring(lastBLQ()))
+    W.advance(160, 1)
+    check(countSent("BLQ") == q0 + 2, "ledger 12-29: a short batch doesn't ask again")
+    for i = 1, 400 do ns.db.ledger["lq" .. i] = nil end
+    ns.fire("LEDGER")
+end
+
 -- The Patrols tab, the tracker, "Still on patrol?", reminders
 do
     local P, PUI = ns.Patrols, ns.PatrolsUI
