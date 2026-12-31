@@ -70,6 +70,8 @@ Badges.CATEGORIES = {
     { id = "kalimdor", name = "Kalimdor Defense" },
     -- Huntress Training's monthly bounties, then the Ritual of the Hunt.
     { id = "wyldhunt", name = "The Wyld Hunt" },
+    -- Holidays and guild events: badges officers grant by hand. (Last.)
+    { id = "seasonal", name = "Seasonal" },
 }
 
 -- Categories switched off for now, in no list: their badges aren't shown,
@@ -154,7 +156,7 @@ Badges.LIST = {
       name = "Wrath of the Kaldorei", icon = LIFETIME_ICON,
       desc = "Kill or assist in killing 10,000 Horde in Northern Kalimdor." },
 }
--- Patrols: each half hour out on patrol in Ashenvale that counts (15
+-- Patrols (on Kalimdor Defense): each half hour out on patrol in Ashenvale that counts (15
 -- minutes of it, Patrols.lua) is one patrol, from the guild's patrol record:
 -- nothing to report or approve. Officers can still add progress in the
 -- Officers tab (on top), and fix the record itself (add/strike). One count
@@ -162,7 +164,7 @@ Badges.LIST = {
 -- badge week, each tier once a week. Lifetime: all patrols ever.
 for i, t in ipairs({ { "copper", 2, 5 }, { "silver", 4, 10 }, { "gold", 6, 20 }, { "moonstone", 10, 40 } }) do
     Badges.LIST[#Badges.LIST + 1] = {
-        id = "pw" .. i, cat = "patrols", kind = "manualweekly", tier = t[1], goal = t[2], points = t[3],
+        id = "pw" .. i, cat = "kalimdor", kind = "manualweekly", tier = t[1], goal = t[2], points = t[3],
         counter = "patrol", unit = "patrol",
         name = "Sentinel's Watch (Weekly)", icon = { "achievement_zone_ashenvale_01", "INV_Misc_Spyglass_03" },
         desc = ("Patrol Ashenvale for %d half hours in a week."):format(t[2]),
@@ -170,7 +172,7 @@ for i, t in ipairs({ { "copper", 2, 5 }, { "silver", 4, 10 }, { "gold", 6, 20 },
 end
 for i, t in ipairs({ { "copper", 5, 15 }, { "silver", 15, 40 }, { "gold", 30, 100 }, { "moonstone", 75, 250 } }) do
     Badges.LIST[#Badges.LIST + 1] = {
-        id = "pt" .. i, cat = "patrols", kind = "manual", tier = t[1], goal = t[2], points = t[3],
+        id = "pt" .. i, cat = "kalimdor", kind = "manual", tier = t[1], goal = t[2], points = t[3],
         counter = "patrol", unit = "patrol",
         name = "Owl's Vigilance", icon = { "ability_hunter_sentinelowl", "achievement_zone_ashenvale_01" },
         desc = ("Patrol Ashenvale for %d half hours."):format(t[2]),
@@ -450,6 +452,15 @@ Badges.LIST[#Badges.LIST + 1] = { id = "lt4", cat = "kalimdor", kind = "lifetime
 Badges.LIST[#Badges.LIST + 1] = { id = "sr", cat = "kalimdor", kind = "granted", rank = "Sentinel", autoRequest = "rank", points = 100, noInfo = true,
     name = "Sentinel", icon = { "inv_glaive_1h_warfrontsnightelf_d_01", "Ability_Warrior_DefensiveStance" },
     desc = "Earn the rank of Sentinel." }
+
+-- Seasonal: given out by officers, by hand (Officers tab), once each. A
+-- year's holiday badge keeps its year in its id: next year's is a new one.
+Badges.LIST[#Badges.LIST + 1] = { id = "thyssmas2026", cat = "seasonal", kind = "granted", goal = 1, points = 50, noInfo = true,
+    name = "Merry Thyssmas 2026", icon = { "inv_holiday_christmas_present_02", "INV_Holiday_Christmas_Present_01" },
+    desc = "Hoe, hoe, hoe! Merry Thyssmas!\n ~ Thyssa Claus" }
+Badges.LIST[#Badges.LIST + 1] = { id = "thyssmasspirit", cat = "seasonal", kind = "granted", goal = 1, points = 50, noInfo = true,
+    name = "Spirit of Thyssmas", icon = { "inv_ability_druid_convokethespirits", "Spell_Nature_StarFall" },
+    desc = "Bringer of Thyssmas cheer!" }
 
 ---------------------------------------------------------------------------
 -- TIER TRACKS: one card for all the tiers of a badge

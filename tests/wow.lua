@@ -239,7 +239,7 @@ C_Map = {
     end,
 }
 W.instance = false
-function IsInInstance() if W.instance then return true, "party" end return false, "none" end
+function IsInInstance() if W.instance then return true, W.instanceKind or "party" end return false, "none" end
 W.combat = false
 function UnitAffectingCombat() return W.combat end
 function UnitIsDeadOrGhost() return false end
@@ -250,7 +250,7 @@ W.players = {}
 function UnitLevel(u) local p = W.players[u]; if p then return p.level end return 60 end
 function UnitFactionGroup(u) if u == "player" then return "Alliance" end local p = W.players[u]; return p and p.faction end
 function UnitClass(u) local p = W.players[u]; if p then return p.class, p.class end return "Druid", "DRUID" end
-function GetGuildInfo() return "Moonwardens", "Warden-General", 0 end
+function GetGuildInfo() return W.guildName or "Moonwardens", "Warden-General", 0 end
 function IsIndoors() return false end
 W.radius = 233.33
 C_Minimap = { GetViewRadius = function() return W.radius end }

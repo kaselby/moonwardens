@@ -2188,7 +2188,7 @@ do
     check(total >= 2, "patrol badges: my half hours counted (" .. total .. ")")
     local r = B.Mine()
     check(r.badges.pt1.value == math.min(total, 5), "patrol badges: lifetime progress is my half hours (" .. tostring(r.badges.pt1.value) .. ")")
-    check(not B.CategorySoon("patrols"), "patrol badges: the category's on")
+    check(B.Get("pt1").cat == "kalimdor" and B.Get("pw1").cat == "kalimdor", "patrol badges: on Kalimdor Defense")
     local ok = ns.Ledger.Request("pt1", GetServerTime() - 600)
     check(not ok, "patrol badges: no more reporting a patrol")
     -- Thalanor's, heard: on his badges too (a struck one not).
@@ -2427,6 +2427,75 @@ do
     check(P.ImportSheet() == 0 and #P.Signs(t0, t0 + 9 * h) == #signs, "sheet: a second import adds nothing")
     check(by["thalanor oakheart"].id:match("^sh%x+$") and #by["thalanor oakheart"].id <= 24, "sheet: a fixed id")
     ns.SCHEDULE_IMPORT = keep
+end
+
+-- Battlegrounds: the guild window is left to the game (its member details
+-- are secret there); opening our pages says so, each time.
+do
+    check(not ns.InBattleground(), "not in a battleground out in the world")
+    W.instance, W.instanceKind = true, "party"
+    check(not ns.InBattleground(), "a dungeon isn't a battleground")
+    W.instanceKind = "pvp"
+    check(ns.InBattleground(), "Alterac Valley is")
+    local n0 = #W.prints
+    check(ns.GuildTabs.Toggle(5) == true and ns.GuildTabs.Toggle(5) == true and #W.prints == n0 + 2
+        and W.prints[#W.prints]:find("off in battlegrounds", 1, true), "in a battleground: the note, every time")
+    W.instance, W.instanceKind = false, nil
+    check(not ns.InBattleground(), "out again")
+end
+
+-- Locations are only for characters in the Moonwardens: another guild (or an
+-- alt logging in after a Moonwarden) sends, takes in and shows none.
+do
+    W.advance(2)
+    recv("P|1|1440|0.5000|0.5000|0|0|60", "Thalanor-Oakheart")
+    check(ns.InMoonwardens() and P.All()["thalanor oakheart"] ~= nil, "in the Moonwardens: a guildie's dot")
+    W.guildName = "Some Other Guild"
+    W.advance(1.5)
+    check(not ns.InMoonwardens(), "another guild isn't the Moonwardens")
+    check(next(P.All()) == nil and P.Get("thalanor oakheart") == nil, "another guild: no dots, even ones kept from before")
+    local sentP = countSent("P")
+    W.advance(20)
+    check(countSent("P") == sentP, "another guild: my position isn't sent")
+    local sentS, sentPZ = countSent("S"), countSent("PZ")
+    ns.Comm.Send({ "S", ns.Comm.PROTO, 1440, "0.5", "0.5", "Mok-Ironhide:SHAMAN:28" }, "GUILD")
+    ns.Comm.Send({ "PZ", ns.Comm.PROTO, "Astranaar" }, "GUILD")
+    W.advance(2)
+    check(countSent("S") == sentS and countSent("PZ") == sentPZ, "another guild: no sightings or patrol whereabouts go out")
+    local at = ns.Alert.Now()
+    recv(("AE|1|mwtest1|raise|%d|thalanor oakheart||1|0|1440|0.5|0.5|Astranaar|help"):format(at), "Thalanor-Oakheart")
+    check(ns.Alert.Find("mwtest1") == nil, "another guild: an alert isn't taken in")
+    check(#ns.Alert.Calls() == 0, "another guild: no calls shown, even ones kept from before")
+    local ok, why = ns.Alert.Raise(1, 0, "help")
+    check(ok == nil and why and why:find("only for characters in the Moonwardens", 1, true), "another guild: raising a call says why")
+    W.guildName = nil
+    W.advance(1.5)
+    recv("P|1|1440|0.5000|0.5000|0|0|60", "Thalanor-Oakheart")
+    check(P.All()["thalanor oakheart"] ~= nil, "back in the Moonwardens: dots again")
+end
+
+-- Seasonal: the last category, two badges officers grant by hand.
+do
+    local B = ns.Badges
+    local pages = B.Pages()
+    check(pages[#pages].id == "seasonal" and pages[#pages].name == "Seasonal", "Seasonal is the last badge category")
+    check(pages[#pages - 1].id == "wyldhunt" and not B.IsPage("patrols"), "no Patrols category: The Wyld Hunt, then Seasonal")
+    local pids = {}
+    for _, b in ipairs(B.InCategory("kalimdor")) do pids[b.id] = true end
+    check(pids.pw1 and pids.pt1, "Kalimdor Defense lists Sentinel's Watch and Owl's Vigilance")
+    local ids = {}
+    for _, b in ipairs(B.InCategory("seasonal")) do ids[#ids + 1] = b.id end
+    check(#ids == 2 and ids[1] == "thyssmas2026" and ids[2] == "thyssmasspirit", "Seasonal: Merry Thyssmas 2026, then Spirit of Thyssmas")
+    local xm, sp = B.Get("thyssmas2026"), B.Get("thyssmasspirit")
+    check(xm.name == "Merry Thyssmas 2026" and xm.desc == "Hoe, hoe, hoe! Merry Thyssmas!\n ~ Thyssa Claus"
+        and xm.icon[1] == "inv_holiday_christmas_present_02" and xm.kind == "granted", "Merry Thyssmas 2026: granted, its words and icon")
+    check(sp.name == "Spirit of Thyssmas" and sp.desc == "Bringer of Thyssmas cheer!"
+        and sp.icon[1] == "inv_ability_druid_convokethespirits" and sp.kind == "granted", "Spirit of Thyssmas: granted, its words and icon")
+    check(B.Of(ns.meKey).badges.thyssmas2026.times == 0, "Merry Thyssmas 2026: not earned until granted")
+    local ok, why = ns.Ledger.Award(ns.meKey, "thyssmas2026", 0, "test")
+    check(ok ~= nil, "an officer can grant Merry Thyssmas 2026: " .. tostring(why))
+    check(B.Of(ns.meKey).badges.thyssmas2026.times == 1 and B.Of(ns.meKey).badges.thyssmasspirit.times == 0,
+        "an officer grants Merry Thyssmas 2026: earned, Spirit of Thyssmas not")
 end
 
 local errs = {}

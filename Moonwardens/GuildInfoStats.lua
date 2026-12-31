@@ -134,6 +134,7 @@ local function attach()
         impeach = news.GMImpeachButton and news.GMImpeachButton:GetWidth(),
     }
     local function columns()
+        if ns.InBattleground() then return end   -- (the game's widths there: Core.lua)
         local W = gd:GetWidth()
         if not W or W < 300 then return end
         local col = math.floor((W - 4 - 2 * COL_GAP) / 3)   -- (News sits 4 in from the right)
