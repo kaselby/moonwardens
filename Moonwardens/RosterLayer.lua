@@ -232,6 +232,11 @@ end
 
 local function refreshRow(row)
     local cell = cells[row]
+    if ns.InBattleground() then                -- (the game's rows as it has them: Core.lua)
+        if cell then cell:Hide() end
+        hideBadges(row)
+        return
+    end
     local ml = row.GetMemberList and row:GetMemberList()
     local info = row.GetMemberInfo and row:GetMemberInfo()
     if not (row.expanded and info and ml and row.Zone and row.Rank and isGuildList(ml)) then
@@ -239,9 +244,11 @@ local function refreshRow(row)
         hideBadges(row)
         return
     end
-    row.Zone:SetWidth(ZONE_W)
-    row.Rank:SetSize(RANK_W, 0)
     local readable = readableInfo(info)
+    if readable then                           -- (a secret row: the game's widths)
+        row.Zone:SetWidth(ZONE_W)
+        row.Rank:SetSize(RANK_W, 0)
+    end
     if not ns.LAYERS or not readable then -- (no Layer column: Rank where the game put it)
         if cell then cell:Hide() end
         if row.Note then
@@ -295,6 +302,7 @@ local function placeRankIcon(row)
 end
 
 local function refreshName(row)
+    if ns.InBattleground() then return end
     local info = row.GetMemberInfo and row:GetMemberInfo()
     local ml = row.GetMemberList and row:GetMemberList()
     local nf = row.NameFrame
@@ -316,6 +324,7 @@ end
 
 -- After the game sizes the name: a wider name column in the roster.
 local function afterNameFrame(row)
+    if ns.InBattleground() then return end
     local nf = row.NameFrame
     local ml = row.GetMemberList and row:GetMemberList()
     if row.expanded and nf and nf.Name and ml and isGuildList(ml) then
@@ -380,6 +389,7 @@ function ns.MemberTooltip(row, info)
 end
 
 local function onEnter(row)
+    if ns.InBattleground() then return end
     local info = row.GetMemberInfo and row:GetMemberInfo()
     local ml = row.GetMemberList and row:GetMemberList()
     if not (info and ml and isGuildList(ml)) then return end
@@ -387,6 +397,7 @@ local function onEnter(row)
 end
 
 local function refreshRows(names)
+    if ns.InBattleground() then return end
     local ml = memberList()
     if not (ml and ml:IsVisible() and ml.ScrollBox and ml.ScrollBox.ForEachFrame) then return end
     ml.ScrollBox:ForEachFrame(function(row)
@@ -450,6 +461,7 @@ end
 local function layoutHeader(cd, columnInfo)
     local ml = memberList()
     local name, zone, rank, note
+    if ns.InBattleground() then cd = {} end    -- (none of ours, nothing of the game's moved: below)
     if cd.columnHeaders and cd.columnHeaders.EnumerateActive and ml and isGuildList(ml) and type(columnInfo) == "table"
             and columnInfo[4] and columnInfo[4].attribute == "zone" and columnInfo[5] then
         for h in cd.columnHeaders:EnumerateActive() do
@@ -561,7 +573,7 @@ local function attach()
     hookRows("OnLeave", function(row) if ns.RosterTRP then ns.RosterTRP.Hide(row) end end)
     hooksecurefunc(ml.ColumnDisplay, "LayoutColumns", ns.guard(layoutHeader, "roster layer heading"))
     hooksecurefunc(ml, "SortByColumnIndex", ns.guard(function(self, index)
-        if index == SORT_ID then sortList(self) end
+        if index == SORT_ID and not ns.InBattleground() then sortList(self) end
     end, "roster layer sort"))
     -- Positions and layers change between roster updates; RP names when
     -- someone phones theirs in or a Roleplay setting changes.

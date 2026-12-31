@@ -154,6 +154,7 @@ end
 
 -- Size and title for what's picked: ours for the guild, the game's otherwise.
 local function guildLook(guild, info)
+    if ns.InBattleground() then return end     -- (the game's own size and title there)
     local cf = CommunitiesFrame
     local w, h = cf:GetWidth(), cf:GetHeight()
     if guild and math.abs(w - 814) < 1 and math.abs(h - 426) < 1 then cf:SetSize(W, H)
@@ -377,7 +378,18 @@ local function firstOurs()
     return tabs[1]
 end
 
+-- In a battleground: none of ours on the guild window, and nothing of the
+-- game's touched (ns.InBattleground). Our page comes back after.
+local function standDown()
+    if current then remembered = current end
+    current = nil
+    if overlay then overlay:Hide() end
+    for _, t in ipairs(tabs) do t:SetChecked(false); t:Hide() end
+    if ourTitle and ourTitle:IsShown() then ourTitle:SetText(titleFor(true)) end   -- (the game's page's name)
+end
+
 function layout()
+    if ns.InBattleground() then standDown(); return end
     local cf = CommunitiesFrame
     local guild, info = GT.GuildPicked()
     guildLook(guild, info)
@@ -489,9 +501,10 @@ local function attach()
     -- game sets 814 x 426 again on every maximize; we follow it each time.
     -- (only with the guild picked: guildLook puts it back for the others)
     hooksecurefunc(cf, "SetSize", function(_, w, h)
-        if w == 814 and h == 426 and GT.GuildPicked() then cf:SetSize(W, H) end
+        if w == 814 and h == 426 and GT.GuildPicked() and not ns.InBattleground() then cf:SetSize(W, H) end
     end)
-    if math.abs(cf:GetWidth() - 814) < 1 and math.abs(cf:GetHeight() - 426) < 1 and GT.GuildPicked() then cf:SetSize(W, H) end
+    if math.abs(cf:GetWidth() - 814) < 1 and math.abs(cf:GetHeight() - 426) < 1 and GT.GuildPicked()
+            and not ns.InBattleground() then cf:SetSize(W, H) end
 
     -- The panel our pages draw on: the content area right of the community
     -- list, above everything there: the chat's scroll bar is HIGH strata
@@ -583,6 +596,7 @@ local function attach()
     -- game's on top, on the game's own page - we never switch its pages),
     -- unless the minimap button or /mw already asked for another page.
     cf:HookScript("OnShow", ns.guard(function()
+        if ns.InBattleground() then standDown(); ns.print(ns.BG_GUILD_NOTE); return end
         layout()
         C_Timer.After(0, ns.guard(function()               -- (once its tabs have positions)
             layout()
@@ -685,7 +699,7 @@ end
 -- Show page `index` on the guild window (which must be open).
 function GT.Select(index)
     local p = ns.UI.pages[index]
-    if not (attached and p and p.guild) then return false end
+    if not (attached and p and p.guild) or ns.InBattleground() then return false end
     if not p.gframe then
         local cf = CommunitiesFrame
         p.gframe = CreateFrame("Frame", nil, overlay)
@@ -737,6 +751,7 @@ end
 -- when the guild window next opens (J), and we say so.
 function GT.Toggle(index)
     if not (IsInGuild and IsInGuild()) or failed then return false end
+    if ns.InBattleground() then ns.print(ns.BG_GUILD_NOTE); return true end
     local first = firstOurs()
     local want = index or (first and first.index) or 5
     if GT.Open() then

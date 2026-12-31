@@ -255,8 +255,12 @@ function Alert.State(id, t)
 end
 
 -- Calls raised since `since` (default: any still open could be), newest first.
+-- None for a character outside the Moonwardens (ns.InMoonwardens): the
+-- record is account-wide, and says where each call was.
 local cache = {}
+local NONE = {}
 function Alert.Calls(since)
+    if not ns.InMoonwardens() then return NONE end
     index()
     if not since then
         -- (the minimap asks often: the same second and record, the same answer)
@@ -301,6 +305,7 @@ function Alert.Raise(level, need, note)
     level = tonumber(level) or 1
     if level < 1 or level > 3 then return nil, "no such level." end
     if not IsInGuild() then return nil, "you're not in a guild." end
+    if not ns.InMoonwardens() then return nil, "alerts are only for characters in the Moonwardens." end
     if Alert.Mine() then return nil, "you already have a call open: end it first." end
     local map, x, y = ns.Position.ReadMine()
     local place = clean(ns.try(GetSubZoneText) or "", PLACE_MAX)

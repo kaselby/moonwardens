@@ -66,7 +66,7 @@ end
 -- Called every second. Sends when moved (at most every 3 s), on a zone or
 -- flag change, or every 15 s when nothing changed.
 function Position.Tick(force)
-    if not IsInGuild() then return end
+    if not ns.InMoonwardens() then return end
     if inInstance() then
         me.map, me.x, me.y = nil, nil, nil
         sendQuiet()
@@ -122,7 +122,12 @@ function Position.HasFlag(g, flag)
 end
 
 -- Live guildies (fresh, still in the guild, online). Iterate with pairs.
+-- None for a character outside the Moonwardens (ns.InMoonwardens): what's
+-- kept (from a Moonwarden's /reload or logout: the saved dots are
+-- account-wide) stays hidden, and ages out.
+local NONE = setmetatable({}, { __newindex = function() end })
 function Position.All()
+    if not ns.InMoonwardens() then return NONE end
     local t = ns.now()
     for key, g in pairs(guildies) do
         local m = ns.Roster.Get(key)
@@ -133,7 +138,10 @@ function Position.All()
     return guildies
 end
 
-function Position.Get(key) return guildies[key] end
+function Position.Get(key)
+    if not ns.InMoonwardens() then return nil end
+    return guildies[key]
+end
 
 ---------------------------------------------------------------------------
 -- Guildies in my party/raid. The game already draws group members on the
@@ -431,6 +439,7 @@ ns.onLogin(function()
         end
     end
     ns:On("PLAYER_LOGOUT", function()
+        if not ns.InMoonwardens() then return end   -- (nothing of ours for the next character to find)
         local list, now = {}, ns.now()
         for key, g in pairs(guildies) do
             list[key] = { map = g.map, x = g.x, y = g.y, layer = g.layer, flags = g.flags, level = g.level, age = now - g.at }
