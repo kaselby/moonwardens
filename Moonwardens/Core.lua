@@ -44,7 +44,7 @@ function ns.InBattleground()
     local inside, kind = ns.try(IsInInstance)
     return inside == true and (kind == "pvp" or kind == "arena")
 end
-ns.BG_GUILD_NOTE = "Moonwardens' guild window tabs and roster extras are off in battlegrounds. They're back when you leave."
+ns.BG_GUILD_NOTE = "Moonwardens' guild window tabs and roster extras are off in battlegrounds."
 
 -- Is this character in the Moonwardens? Guildies' locations (map dots,
 -- alerts, layers) are only sent, taken in and shown then: another guild with
