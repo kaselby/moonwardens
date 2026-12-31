@@ -26,7 +26,7 @@ local Ledger = {}
 ns.Ledger = Ledger
 
 -- On = anyone may award and see the Officers tab. Off (live) = officer ranks
--- only (Roster.OFFICER_RANKS: Glaivemistress, High Council, Warden-General);
+-- only (Roster.OFFICER_RANKS: Council, High Council, Warden-General);
 -- others try it out in test mode (below).
 Ledger.OPEN = false
 

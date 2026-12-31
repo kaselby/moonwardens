@@ -55,8 +55,14 @@ def ring():
     d.ellipse((92, 92, S - 92, S - 92), fill=(255, 255, 255, 0))
     return im.resize((64, 64), Image.LANCZOS)
 
+def arrow():   # pointing right, for sighting trails (tinted, rotated)
+    im = Image.new("RGBA", (S, S), (255, 255, 255, 0))
+    ImageDraw.Draw(im).polygon([(S - 24, S / 2), (40, 70), (150, S / 2), (40, S - 70)], fill=(255, 255, 255, 255))
+    return im.resize((64, 64), Image.LANCZOS)
+
 diamond().save(os.path.join(OUT, "diamond.tga"), compression=None)   # guildie dots (tinted)
 ring().save(os.path.join(OUT, "ring.tga"), compression=None)         # group member rings (tinted)
+arrow().save(os.path.join(OUT, "arrow.tga"), compression=None)       # sighting trail heads (tinted)
 icon().save(os.path.join(OUT, "alert.tga"), compression=None)
 glow().save(os.path.join(OUT, "alert_glow.tga"), compression=None)
 icon().resize((256, 256), Image.NEAREST).save("/tmp/alert_preview.png")

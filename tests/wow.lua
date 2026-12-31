@@ -46,6 +46,9 @@ function Widget:UnregisterEvent(e) end
 function Widget:CreateTexture() return W.new("Texture") end
 function Widget:CreateFontString() return W.new("FontString") end
 function Widget:CreateMaskTexture() return W.new("MaskTexture") end
+function Widget:CreateLine() return W.new("Line") end
+function Widget:SetStartPoint(p, rel, x, y) self._start = { x, y } end
+function Widget:SetEndPoint(p, rel, x, y) self._end = { x, y } end
 function Widget:GetWidth() return self._w or 100 end
 function Widget:GetHeight() return self._h or 100 end
 function Widget:GetSize() return self._w or 100, self._h or 100 end
@@ -65,6 +68,7 @@ function Widget:SetPoint(p, a, b, c, d)
     if p == "CENTER" and type(c) == "number" then self._cx, self._cy = 500 + c, 400 + d end
 end
 function Widget:ClearAllPoints() self._point = nil end
+function Widget:GetPoint() local t = self._point; if t then return t[1], t[2], t[3], t[4], t[5] end end
 function Widget:SetParent(p) self._parent = p end
 function Widget:GetParent() return self._parent end
 function Widget:SetAlpha(a) self._alpha = a end
@@ -115,6 +119,9 @@ UISpecialFrames = {}
 SlashCmdList = {}
 RAID_CLASS_COLORS = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1 } end })
 SOUNDKIT = {}
+CLASS_ICON_TCOORDS = { WARRIOR = { 0, 0.25, 0, 0.25 }, SHAMAN = { 0.25, 0.49609375, 0.5, 0.75 }, WARLOCK = { 0.7421875, 0.98828125, 0.25, 0.5 } }
+function Widget:SetRotation(r) self._rot = r end
+function Widget:SetTexCoord(...) self._tc = { ... } end
 function PlaySound() end
 W.cursor = { 0, 0 }
 function GetCursorPosition() return W.cursor[1], W.cursor[2] end
@@ -237,7 +244,12 @@ W.combat = false
 function UnitAffectingCombat() return W.combat end
 function UnitIsDeadOrGhost() return false end
 function UnitIsDead(u) return W.units[u] ~= nil and W.units[u].dead == true end
-function UnitLevel() return 60 end
+-- Enemy and other players for sightings: W.players[token] = { faction, class, level }
+-- (names in W.unitNames).
+W.players = {}
+function UnitLevel(u) local p = W.players[u]; if p then return p.level end return 60 end
+function UnitFactionGroup(u) if u == "player" then return "Alliance" end local p = W.players[u]; return p and p.faction end
+function UnitClass(u) local p = W.players[u]; if p then return p.class, p.class end return "Druid", "DRUID" end
 function GetGuildInfo() return W.guildName or "Moonwardens", "Warden-General", 0 end
 function IsIndoors() return false end
 W.radius = 233.33
@@ -292,13 +304,22 @@ function UnitName(u)
     return oldUnitName(u)
 end
 -- Players for the "seen in the world" check: W.units[token].name = "First Last"
-function UnitIsPlayer(u) return W.units[u] ~= nil and W.units[u].name ~= nil end
+function UnitIsPlayer(u) return (W.units[u] ~= nil and W.units[u].name ~= nil) or W.players[u] ~= nil end
 function InviteUnit(name) table.insert(W.invites, name) end
+W.leader = false
+function UnitIsGroupLeader(u) return u == "player" and W.leader end
+function UnitIsGroupAssistant(u) return false end
 function ConvertToRaid() W.converted = W.converted + 1; W.raid = true end
 function AcceptGroup() W.accepted = W.accepted + 1 end
 function StaticPopup_Hide(w) table.insert(W.popupsHidden, w) end
 function PlaySound(id) table.insert(W.sounds, id) end
 function GetBindingKey(b) if b == "MOONWARDENS_RESPOND" then return "ALT-R" end end
+W.flashes = 0
+function FlashClientIcon() W.flashes = W.flashes + 1 end
+-- Chat links: the game's EventRegistry "SetItemRef" (addon: links)
+EventRegistry = { cbs = {} }
+function EventRegistry:RegisterCallback(ev, fn, owner) self.cbs[ev] = self.cbs[ev] or {}; table.insert(self.cbs[ev], { fn, owner }) end
+function EventRegistry:TriggerEvent(ev, ...) for _, c in ipairs(self.cbs[ev] or {}) do c[1](c[2], ...) end end
 -- Honorable kills and weekly reset
 W.hk = nil            -- GetPVPSessionStats() kills; nil = not available yet
 function GetPVPSessionStats() return W.hk, 0 end

@@ -1,6 +1,6 @@
 -- Core: namespace, saved settings, events, timers, safe reads, slash command.
 local ADDON, ns = ...
-ns.VERSION = "0.7.4"
+ns.VERSION = "0.9.1"
 _G.Moonwardens = ns -- for /dump and other addons; nothing reads it back
 
 ---------------------------------------------------------------------------
@@ -47,11 +47,12 @@ end
 ns.BG_GUILD_NOTE = "Moonwardens' guild window tabs and roster extras are off in battlegrounds."
 
 -- Is this character in the Moonwardens? Guildies' locations (map dots,
--- alerts, layers) are only sent, taken in and shown then: another guild with
--- the addon, a guildless alt, or an alt logging in after a Moonwarden (the
--- saved dots are account-wide) sees none. Checked at most once a second; a
--- name the game hides (a battleground) keeps the last answer. Not in a guild,
--- or the name not known yet (just after login), is no.
+-- alerts, patrol whereabouts and sightings, layers) are only sent, taken in
+-- and shown then: another guild with the addon, a guildless alt, or an alt
+-- logging in after a Moonwarden (the saved dots and alerts are account-wide)
+-- sees none. Checked at most once a second; a name the game hides (a
+-- battleground) keeps the last answer. Not in a guild, or the name not known
+-- yet (just after login), is no.
 ns.GUILD_NAME = "Moonwardens"
 local inMoonwardens, checkedAt = false, -10
 function ns.InMoonwardens()
@@ -124,6 +125,8 @@ ns.DEFAULTS = {
     worldDots = true, otherLayers = true, minimapDots = true,
     layerPlates = true,  -- show nameplates for a moment to read the layer (Layer.lua)
     rpColors = false, rpNames = false, -- totalRP3 profiles on the dots (RP.lua)
+    patrolTracker = true, patrolAutoJoin = true,   -- (PatrolsUI.lua)
+    patrolMode = false, shareSightings = true,     -- (PatrolMode.lua)
     dataCollection = true, minimapAngle = 200, mapKill = false,
 }
 
@@ -149,14 +152,26 @@ end
 local frame = CreateFrame("Frame")
 ns.frame = frame
 local handlers = {}
+-- Every error is kept (label -> count, last message), for /mw errors; each
+-- label's first is printed (up to 10 labels), so one noisy error can't hide
+-- another.
 local errors = 0
+local errorLog = {}
+ns.errorLog = errorLog
 
 function ns.guard(fn, label)
     return function(...)
         local ok, err = pcall(fn, ...)
         if not ok then
-            errors = errors + 1
-            if errors <= 3 then ns.print("|cffff4040error|r " .. tostring(label or "") .. ": " .. tostring(err)) end
+            local l = tostring(label or "?")
+            local e = errorLog[l]
+            if not e then
+                errors = errors + 1
+                e = { n = 0 }
+                errorLog[l] = e
+                if errors <= 10 then ns.print("|cffff4040error|r " .. l .. ": " .. tostring(err)) end
+            end
+            e.n, e.msg, e.at = e.n + 1, tostring(err), time()
         end
     end
 end
@@ -198,6 +213,22 @@ function ns.fire(name, ...)
     local l = listeners[name]
     if not l then return end
     for i = 1, #l do l[i](...) end
+end
+
+-- Put `f` (a child of UIParent) just under the minimap's bottom-right, in
+-- UIParent's terms - not anchored TO the Minimap, which UI suites (Ellesmere,
+-- 12-26) hide or replace. No usable minimap: the screen's top-right.
+function ns.UnderMinimap(f, dx, dy)
+    f:ClearAllPoints()
+    local mm = Minimap
+    local ok, r, b, ms = pcall(function() return mm:GetRight(), mm:GetBottom(), mm:GetEffectiveScale() end)
+    local us = UIParent:GetEffectiveScale()
+    if ok and r and b and ms and us and us > 0 and mm:IsVisible() then
+        local k = ms / us
+        f:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r * k + (dx or 12), b * k + (dy or -34))
+    else
+        f:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -240)
+    end
 end
 
 function ns.classColor(classFile)

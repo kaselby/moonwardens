@@ -11,6 +11,8 @@
 -- may return false, "why" to keep the box open and say why.
 -- `noCancel`: one button, centred. `noEscape`: Escape doesn't close it
 -- (only its button does). `title`: a heading above the text, larger.
+-- `cancel`: the second button's label. `anchor`: centre on this frame.
+-- `width`: narrower than the default (a plain question).
 local _, ns = ...
 local Dialog = {}
 ns.Dialog = Dialog
@@ -115,8 +117,12 @@ local function build()
         tile = true, tileSize = 32, edgeSize = 32,
         insets = { left = 11, right = 12, top = 12, bottom = 11 },
     })
+    -- (a dark wash under the dialog texture: it alone lets the world show through)
+    f.shade = f:CreateTexture(nil, "BACKGROUND", nil, -1)
+    f.shade:SetPoint("TOPLEFT", 11, -12); f.shade:SetPoint("BOTTOMRIGHT", -12, 11)
+    f.shade:SetColorTexture(0, 0, 0, 0.75)
     f.title = f:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    f.title:SetPoint("TOP", 0, -20)
+    f.title:SetPoint("TOP", 0, -24)
     f.title:SetWidth(WIDTH - 50)
     f.title:SetJustifyH("CENTER")
     f.title:Hide()
@@ -159,7 +165,7 @@ function Dialog.Show(opts)
         return
     end
     current = opts
-    local top = 20
+    local top = 26           -- (clear of the dialog border's thick top edge)
     f.text:ClearAllPoints()
     if opts.title then
         f.title:SetText(opts.title)
@@ -168,10 +174,16 @@ function Dialog.Show(opts)
         top = top + f.title:GetStringHeight() + 10
     else
         f.title:Hide()
-        f.text:SetPoint("TOP", 0, -20)
+        f.text:SetPoint("TOP", 0, -26)
     end
     f.text:SetText(opts.text or "")
     f.ok:SetText(opts.accept or OKAY or "Okay")
+    f.cancel:SetText(opts.cancel or CANCEL or "Cancel")
+    local w = opts.width or WIDTH
+    f:SetWidth(w); f.text:SetWidth(w - 50); f.title:SetWidth(w - 50)
+    f:ClearAllPoints()
+    if opts.anchor then f:SetPoint("CENTER", opts.anchor, "CENTER", 0, 40)
+    else f:SetPoint("TOP", UIParent, "TOP", 0, -135) end
     f.cancel:SetShown(not opts.noCancel)
     f.ok:ClearAllPoints()
     if opts.noCancel then f.ok:SetPoint("BOTTOM", f, "BOTTOM", 0, 16)

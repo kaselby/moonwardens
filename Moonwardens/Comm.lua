@@ -11,9 +11,11 @@ Comm.lastHeard = {}      -- key -> time of their last message (any type)
 Comm.stats = { sent = 0, recv = 0, dropped = 0, ignored = 0 }
 
 -- Messages that say where guildies are: positions (Position.lua), alerts
--- (Alert.lua), layer sightings (LayerLink.lua). Only sent and taken in by a
--- character in the Moonwardens (ns.InMoonwardens).
-Comm.LOCATION = { P = true, Q = true, PQ = true, A = true, R = true, E = true, F = true, LR = true, LN = true }
+-- (Alert.lua), patrol whereabouts (Patrols.lua) and sightings (PatrolMode.lua),
+-- layer sightings (LayerLink.lua), with the asks that bring them. Only sent
+-- and taken in by a character in the Moonwardens (ns.InMoonwardens).
+Comm.LOCATION = { P = true, Q = true, PQ = true, AE = true, AEQ = true, PZ = true, S = true,
+    F = true, LR = true, LN = true }
 local function placeBlocked(kind) return Comm.LOCATION[kind] and not ns.InMoonwardens() end
 
 local SPACING = 0.25     -- seconds between sends (LayerLab: 4/s passed with no loss)
@@ -210,6 +212,17 @@ end
 -- /mw version: the version running now (the code's own), the .toc's if it
 -- differs (the game reads it only at launch), the newest out, and the
 -- guildies heard from this session.
+ns.slash.errors = { help = "errors the addon caught this session (for bug reports)", fn = function()
+    local list = {}
+    for l, e in pairs(ns.errorLog or {}) do list[#list + 1] = { l = l, e = e } end
+    table.sort(list, function(a, b) return a.l < b.l end)
+    if #list == 0 then ns.print("no errors this session (v" .. ns.VERSION .. ").") return end
+    ns.print(("v%s, %d kinds of error this session:"):format(ns.VERSION, #list))
+    for _, x in ipairs(list) do
+        ns.print(("  %s (x%d, last %s): %s"):format(x.l, x.e.n, date("%H:%M", x.e.at), x.e.msg))
+    end
+end }
+
 ns.slash.version = { help = "your addon version, and guildies'", fn = function()
     local toc = tocVersion()
     local line = "you: v" .. ns.VERSION

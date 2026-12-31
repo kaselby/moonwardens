@@ -434,100 +434,279 @@ W.advance(40)
 check(ns.Position.Relation(tg) == "unknown", "out of sight for 30 s: unknown again")
 
 ---------------------------------------------------------------------------
--- Phase 4: alerts
+-- Phase 4: alerts (guild-wide calls; levels 1-3, the record)
 ---------------------------------------------------------------------------
-local A = ns.Alert
+local A, AUI = ns.Alert, ns.AlertUI
 W.pos = { 0.5, 0.5 }
 W.advance(1)
-local function sentWhere(kind) local m = lastSent(kind); return m end
--- Sending
-A.Send()
-W.advance(0.5)
-local am = sentWhere("A")
-check(am and am.ch == "GUILD" and am.m:match("^A|1|%d+|1440|0%.5000|0%.5000|%d+|help$"), "A sent: " .. tostring(am and am.m))
-local aid = am.m:match("^A|1|(%d+)|")
-check(A.Active() and MoonwardensAlertButton.border:IsShown(), "button glows while active")
-check(MoonwardensAlertList:IsShown(), "responder list open")
--- A responder
-W.fire("CHAT_MSG_ADDON", "MWG1", "R|1|" .. aid .. "|1440|0.5050|0.5000", "WHISPER", "Thalanor-Oakheart")
-check(A.Active().order[1] and A.Active().order[1].key == "thalanor oakheart" and A.Active().order[1].dist == 29, "responder listed with distance")
-check(W.invites[#W.invites] == "Thalanor-Oakheart", "auto-invite")
-W.fire("CHAT_MSG_ADDON", "MWG1", "R|1|999999|1440|0.5|0.5", "WHISPER", "Caelith-Shade")
-check(#A.Active().order == 1, "R for another alert id ignored")
--- Full party: convert to raid, then invite
-W.group = { "Thalanor Oakheart", "A B", "C D", "E F" }
-W.fire("CHAT_MSG_ADDON", "MWG1", "R|1|" .. aid .. "|1440|0.5|0.5", "WHISPER", "Caelith-Shade")
-check(W.converted == 1 and W.invites[#W.invites] == "Caelith-Shade", "converted to raid at 5, then invited")
-local nInv = #W.invites
-A.InviteAll()
-check(#W.invites == nInv + 1 and W.invites[#W.invites] == "Caelith-Shade", "invite all skips people in the group")
-W.group, W.raid = {}, false
--- Ping again keeps the id
-local nA = countSent("A")
-A.Send()
-W.advance(0.5)
-check(countSent("A") == nA + 1 and sentWhere("A").m:match("^A|1|(%d+)|") == aid, "ping again, same id")
--- Expiry ends it
-W.advance(121)
-check(not A.Active() and sentWhere("E") and sentWhere("E").m == "E|1|" .. aid, "expires after 2 min with E")
-check(not MoonwardensAlertList:IsShown(), "list closes")
-
--- Receiving
-W.sounds = {}
-local function alertFrom(name, id, x, y, layer)
-    W.fire("CHAT_MSG_ADDON", "MWG1", ("A|1|%s|1440|%.4f|%.4f|%d|help"):format(id, x, y, layer or 0), "GUILD", name)
+local function lastAE(kind)
+    for i = #W.sent, 1, -1 do
+        local m = W.sent[i].m
+        if m:match("^AE|1|[^|]*|" .. kind .. "|") then return W.sent[i], { strsplit("|", m) } end
+    end
 end
-alertFrom("Thalanor-Oakheart", "111", 0.5, 0.5 + 240 / 3844)
-local c = A.Current()
-check(c and c.name == "Thalanor Oakheart" and math.abs(c.dist - 240) < 1 and c.dir == "south", "alert received: distance, direction")
-check(#W.sounds == 1, "chime")
-check(W.prints[#W.prints]:find("Thalanor Oakheart needs help", 1, true) and W.prints[#W.prints]:find("240 yd S", 1, true), "chat line: " .. W.prints[#W.prints])
-check(MoonwardensAlertBanner:IsShown() and MoonwardensAlertBanner.title:GetText():find("needs help", 1, true), "banner shown")
-W.advance(0.2)
-check(MoonwardensAlertBanner.sub:GetText():find("Ashenvale - 240 yards south", 1, true), "banner subtitle: " .. tostring(MoonwardensAlertBanner.sub:GetText()))
-local _, _, pip = ns.MapMini.Debug()
-check(pip:IsShown() and pip._point and math.abs(pip._point[5] + (50 - 6)) < 0.5, "minimap pip on the edge, toward the sender (south)")
--- Spam guard: a new alert from the same sender within 30 s is ignored
-alertFrom("Thalanor-Oakheart", "112", 0.5, 0.5)
-check(A.Current().id == "111", "spam guard")
--- Out of range / other zone
-alertFrom("Caelith-Shade", "200", 0.99, 0.99)
-check(A.Current().key == "thalanor oakheart", "far alert ignored")
-W.fire("CHAT_MSG_ADDON", "MWG1", "A|1|201|1439|0.5|0.5|0|help", "GUILD", "Caelith-Shade")
-check(A.Current().key == "thalanor oakheart", "other zone ignored")
--- Respond
-ns.db.autoAccept = true
-A.Respond()
+local function ae(sender, id, kind, who, ref, level, need, note, channel)
+    local m = table.concat({ "AE", 1, id, kind, GetServerTime(), who, ref or "", level or "", need or "", 1440, "0.5000", "0.5600", "Astranaar", note or "" }, "|")
+    W.fire("CHAT_MSG_ADDON", "MWG1", m, channel or "GUILD", sender)
+end
+local function setRank(i, rank) W.roster[i][2] = rank; ns.Roster.Build() end
+local function lastPrint() return W.prints[#W.prints] or "" end
+local function F() return AUI.Frames() end
+check(A.IsOfficer(ns.meKey), "alerts: I'm an officer (Warden-General)")
+
+-- The raise box
+AUI.OpenRaise()
+check(MoonwardensAlertRaise and MoonwardensAlertRaise:IsShown(), "raise box opens")
+AUI.Pick(2)
+check(F().raise.hint:GetText():find("You're an officer", 1, true), "raise box: an officer's level 2 goes at once")
+AUI.Pick(1, 50)
+check(F().raise.needs[2].sel:IsShown() and not F().raise.needs[1].sel:IsShown(), "who's needed: 50+ picked")
+MoonwardensAlertNote:SetText("Horde rogue at|the flight path")
+AUI.SendRaise()
 W.advance(0.5)
-local rm = sentWhere("R")
-check(rm and rm.ch == "WHISPER" and rm.to == "Thalanor-Oakheart" and rm.m:match("^R|1|111|1440|"), "R whispered to the sender")
-check(MoonwardensAlertBanner.respond:GetText() == "Responded", "button says Responded")
+local am, af = lastAE("raise")
+check(am and am.ch == "GUILD" and af[6] == "sanalune silverwind" and af[8] == "1" and af[9] == "50"
+    and af[14] == "Horde rogue at the flight path", "raise sent (a | in the note made safe): " .. tostring(am and am.m))
+check(not MoonwardensAlertRaise:IsShown(), "box closes on send")
+local my = A.Mine()
+check(my and my.status == "live" and my.level == 1 and my.need == 50, "level 1 is live at once")
+check(F().mine and F().mine:IsShown() and F().mine.title:GetText():find('Your "Need a hand"', 1, true), "my call's panel")
+check(MoonwardensAlertButton.border:IsShown(), "alert button glows while my call is open")
+check(F().mine._point and F().mine._point[2] == MoonwardensAlertAnchor, "my call's panel: placed (12-26: never placed while no officer card existed)")
+do   -- the column: under the minimap in UIParent's terms; top-right when the minimap is hidden (Ellesmere); dragged and kept
+    local hp = MoonwardensAlertAnchor._point
+    check(hp and hp[2] == UIParent and hp[3] == "BOTTOMLEFT", "alert column: under the minimap, on UIParent")
+    Minimap:Hide(); AUI.Update()
+    hp = MoonwardensAlertAnchor._point
+    check(hp[2] == UIParent and hp[3] == "TOPRIGHT", "alert column: minimap hidden (a UI suite): top-right of the screen")
+    Minimap:Show()
+    local keep = MoonwardensAlertAnchor.GetPoint
+    MoonwardensAlertAnchor.GetPoint = function() return "TOPLEFT", UIParent, "TOPLEFT", 300, -200 end
+    F().mine._scripts.OnDragStart(F().mine); F().mine._scripts.OnDragStop(F().mine)
+    MoonwardensAlertAnchor.GetPoint = keep
+    AUI.Update()
+    hp = MoonwardensAlertAnchor._point
+    check(ns.db.alertBoxPos and ns.db.alertBoxPos[3] == 300 and hp[1] == "TOPLEFT" and hp[4] == 300, "alert column: dragging a box moves it, and it's kept")
+    SlashCmdList.MOONWARDENS("alert reset")
+    check(ns.db.alertBoxPos == nil and MoonwardensAlertAnchor._point[3] == "BOTTOMLEFT", "/mw alert reset: back under the minimap")
+end
+check(not (F().card and F().card:IsShown()), "no card for my own call")
+local r0, e0 = A.Raise(1)
+check(not r0 and e0:find("already have a call", 1, true), "one open call at a time")
+-- Answers: invited (the raiser leads)
+ae("Thalanor-Oakheart", "r1", "respond", "thalanor oakheart", my.id)
+check(W.invites[#W.invites] == "Thalanor-Oakheart", "an answer is invited")
+check(F().mine.sub:GetText():find("1 coming", 1, true), "panel: 1 coming")
+local nInv = #W.invites
+ae("Caelith-Shade", "r2", "respond", "thalanor oakheart", my.id)
+check(#W.invites == nInv and not A.Find("r2"), "an answer in someone else's name is dropped")
+W.group = { "Thalanor Oakheart", "A B", "C D", "E F" }
+ae("Caelith-Shade", "r3", "respond", "caelith shade", my.id)
+check(W.converted >= 1 and W.invites[#W.invites] == "Caelith-Shade", "converted to raid at 5, then invited")
+W.group, W.raid = {}, false
+-- Ending
+check(A.End(), "end my call")
+W.advance(0.5)
+check(lastAE("end") and A.Mine() == nil and not F().mine:IsShown(), "end sent; panel gone")
+-- An officer's own level 2: raise and approve together
+local s2 = A.Raise(2, 0, "Astranaar raid")
+W.advance(1)
+check(s2 and s2.status == "live" and s2.approver == ns.meKey and lastAE("approve"), "officer's level 2: approved by me, live at once")
+A.End()
+W.advance(1)
+
+-- Receiving a level 1
+W.sounds, W.flashes = {}, 0
+ae("Thalanor-Oakheart", "c1", "raise", "thalanor oakheart", nil, 1, 60, "Horde 60 rogue at the flight path")
+W.advance(0.6)
+check(lastPrint():find("Thalanor Oakheart: Horde 60 rogue", 1, true) and lastPrint():find("needs a 60", 1, true)
+    and lastPrint():find("|Haddon:Moonwardens:respond:c1|h[Respond]|h", 1, true), "level 1 chat line with a Respond link: " .. lastPrint())
+check(#W.sounds == 0, "level 1: no sound")
+check(F().card and F().card:IsShown() and F().card.note:GetText() == "Horde 60 rogue at the flight path", "level 1 card")
+check(F().card.where:GetText():find("Astranaar, Ashenvale - needs a 60", 1, true), "card: where and who's needed: " .. tostring(F().card.where:GetText()))
+local _, _, pip = ns.MapMini.Debug()
+W.advance(0.2)
+check(pip:IsShown(), "minimap pip toward the call")
+W.advance(20)
+check(not F().card:IsShown(), "card fades after 20 s")
+check(A.ToAnswer() and A.ToAnswer().id == "c1", "still answerable after the card")
+EventRegistry:TriggerEvent("SetItemRef", "addon:Moonwardens:respond:c1", "[Respond]", "LeftButton")
+W.advance(0.5)
+local rm, rf = lastAE("respond")
+check(rm and rf[7] == "c1" and rf[6] == "sanalune silverwind", "the chat link answers")
+local acc = W.accepted
 W.fire("PARTY_INVITE_REQUEST", "Caelith-Shade")
-check(W.accepted == 0, "no auto-accept from someone else")
+check(W.accepted == acc, "no auto-accept from someone else")
 W.fire("PARTY_INVITE_REQUEST", "Thalanor-Oakheart")
-check(W.accepted == 1 and #W.popupsHidden == 0, "auto-accept from the sender (the game's invite box left to the game: closing it taints its popups)")
-ns.db.autoAccept = false
--- Banner goes 3 s after answering; a ping again doesn't bring it back; E clears the pip
-check(MoonwardensAlertBanner:IsShown(), "banner still up just after answering")
-W.advance(3)
-check(not MoonwardensAlertBanner:IsShown(), "banner gone 3 s after answering")
-alertFrom("Thalanor-Oakheart", "111", 0.5, 0.5 + 240 / 3844)
-check(not MoonwardensAlertBanner:IsShown() and A.Current().responded, "ping again after answering: no banner")
-check(A.Current() ~= nil, "alert still open after the banner")
-W.fire("CHAT_MSG_ADDON", "MWG1", "E|1|111", "GUILD", "Thalanor-Oakheart")
-W.advance(0.1)
-check(A.Current() == nil and not pip:IsShown(), "E ends it, pip gone")
--- Unanswered: the banner fades after 15 s
+check(W.accepted == acc + 1 and #W.popupsHidden == 0, "the raiser's invite accepted (the game's box left to the game)")
+ae("Thalanor-Oakheart", "c1e", "end", "thalanor oakheart", "c1")
+W.advance(0.6)
+check(A.State("c1").status == "ended" and not pip:IsShown(), "ended by the raiser; pip gone")
+-- Who's needed: too low, nothing
+W.players.player = { level = 40 }
+local np = #W.prints
+ae("Thalanor-Oakheart", "c2", "raise", "thalanor oakheart", nil, 1, 50, "need 50s")
+W.advance(0.6)
+check(#W.prints == np and not F().card:IsShown(), "level 1 for 50+: nothing for a level 40")
+ae("Thalanor-Oakheart", "c2e", "end", "thalanor oakheart", "c2")
+W.players.player = nil
+-- In an instance: the chat line, no card
+W.instance = true
+ae("Thalanor-Oakheart", "c3", "raise", "thalanor oakheart", nil, 1, 0, "in a dungeon?")
+W.advance(0.6)
+check(lastPrint():find("in a dungeon?", 1, true) and not F().card:IsShown(), "instance: level 1 chat line only")
+ae("Thalanor-Oakheart", "c3e", "end", "thalanor oakheart", "c3")
+W.instance = false
+W.advance(0.6)
+
+-- An officer's view: a request, approved as level 3
+W.sounds = {}
+ae("Caelith-Shade", "c4", "raise", "caelith shade", nil, 2, 0, "Horde raid group hitting Astranaar")
+W.advance(0.6)
+check(A.State("c4").status == "waiting", "level 2 waits")
+check(F().officer and F().officer:IsShown() and F().officer.who:GetText():find("asks for a", 1, true), "officer's request card")
+check(#W.sounds == 1 and lastPrint():find("asks for a call to arms", 1, true), "officer: a chime and a chat line")
+ae("Thalanor-Oakheart", "c4x", "approve", "thalanor oakheart", "c4", 2)
+check(not A.Find("c4x") and A.State("c4").status == "waiting", "approve from a non-officer dropped")
+F().officer.lv[3]:GetScript("OnClick")(F().officer.lv[3])
+F().officer.approve:GetScript("OnClick")(F().officer.approve)
+W.advance(0.6)
+local apm, apf = lastAE("approve")
+check(apf and apf[7] == "c4" and apf[8] == "3", "approved, as level 3")
+local s4 = A.State("c4")
+check(s4.status == "live" and s4.level == 3 and s4.approver == ns.meKey and s4.asked == 2, "live at level 3")
+check(not F().officer:IsShown(), "request card gone once settled")
+check(F().banner and F().banner:IsShown() and F().banner.kind:GetText() == "EMERGENCY", "level 3 banner")
+check(F().banner.sub:GetText():find("approved by", 1, true) and F().banner.other:GetText() == "Can't come", "banner: approved by, Can't come")
+check(F().glow and F().glow:IsShown(), "red edge glow")
+check(W.sounds[#W.sounds] == 8959 and W.flashes == 1, "raid-warning sound and taskbar flash")
+W.advance(11)
+check(not F().glow:IsShown(), "glow gone after 10 s")
+W.advance(30)
+check(F().banner:IsShown(), "level 3 doesn't shrink on its own")
+F().banner.other:GetScript("OnClick")(F().banner.other)
+W.advance(0.6)
+check(lastAE("cant") and A.State("c4").cant[ns.meKey], "Can't come recorded")
+check(not F().banner:IsShown() and F().bar:IsShown() and F().bar.text:GetText():find("you can't come", 1, true), "answered: down to the bar")
+W.instance = true
+W.advance(0.6)
+check(F().bar:IsShown(), "level 3 still shows in an instance")
+W.instance = false
+A.End("c4")    -- an officer may end anyone's call
+W.advance(0.6)
+check(A.State("c4").status == "ended" and not F().bar:IsShown(), "an officer ends it; bar gone")
+check(lastPrint():find("is over", 1, true), "chat: the call is over")
+
+-- Level 2 received (approved by an officer elsewhere)
+setRank(2, "High Council")
+W.sounds = {}
+ae("Thalanor-Oakheart", "c5", "raise", "thalanor oakheart", nil, 2, 0, "")
+ae("Thalanor-Oakheart", "c5a", "approve", "thalanor oakheart", "c5", 2)
+W.advance(0.6)
+check(A.State("c5").status == "live" and F().banner:IsShown() and F().banner.kind:GetText() == "CALL TO ARMS", "level 2 banner")
+check(F().banner.title:GetText():find("all welcome", 1, true) and W.sounds[1] == 3081, "no note: where + all welcome; soft chime")
 W.advance(31)
-alertFrom("Thalanor-Oakheart", "113", 0.5, 0.5)
-W.advance(14)
-check(MoonwardensAlertBanner:IsShown(), "unanswered banner up at 14 s")
-W.advance(1.1)
-check(not MoonwardensAlertBanner:IsShown(), "unanswered banner gone after 15 s")
-W.fire("CHAT_MSG_ADDON", "MWG1", "E|1|113", "GUILD", "Thalanor-Oakheart")
--- Direction helper
-check(A.Direction(1, 0) == "east" and A.Direction(0, -1) == "north" and A.Direction(-1, 1) == "southwest", "compass")
+check(not F().banner:IsShown() and F().bar:IsShown(), "level 2 shrinks to the bar after 30 s")
+F().bar:GetScript("OnClick")(F().bar)
+check(F().banner:IsShown(), "clicking the bar opens it again")
+F().banner.other:GetScript("OnClick")(F().banner.other)
+check(not F().banner:IsShown() and F().bar:IsShown(), "Not now: down to the bar")
+F().bar:GetScript("OnClick")(F().bar)
+check(F().banner:IsShown(), "the bar opens it again after Not now")
+F().banner.respond:GetScript("OnClick")(F().banner.respond)
+W.advance(0.6)
+check(A.State("c5").responders[ns.meKey] and F().bar:IsShown() and F().bar.text:GetText():find("you're going", 1, true), "Respond: the bar says I'm going")
+F().bar:GetScript("OnClick")(F().bar)
+check(F().banner:IsShown() and F().banner.respond:GetText() == "Responded", "the bar opens it even once I've answered")
+F().banner.other:GetScript("OnClick")(F().banner.other)
+check(not F().banner:IsShown() and F().bar:IsShown(), "and Not now shrinks it again")
+F().bar:ClearAllPoints(); F().bar:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 50, -60)
+F().bar:GetScript("OnDragStart")(F().bar); F().bar:GetScript("OnDragStop")(F().bar)
+check(ns.db.alertBarPos and ns.db.alertBarPos[3] == 50 and not ns.db.alertBannerPos, "dragging the bar keeps its place, not the banner's")
+ns.AlertUI.ResetPosition()
+check(not ns.db.alertBarPos and select(1, F().bar:GetPoint()) == "TOP", "/mw alert reset puts the bar back")
+ae("Thalanor-Oakheart", "c5e", "end", "thalanor oakheart", "c5")
+W.instance = true
+ae("Thalanor-Oakheart", "c6", "raise", "thalanor oakheart", nil, 2, 0, "x")
+ae("Thalanor-Oakheart", "c6a", "approve", "thalanor oakheart", "c6", 2)
+W.advance(0.6)
+check(not F().banner:IsShown() and not F().bar:IsShown() and lastPrint():find("Call to arms", 1, true) == nil and lastPrint():find("[2]", 1, true), "instance: level 2 chat line only")
+ae("Thalanor-Oakheart", "c6e", "end", "thalanor oakheart", "c6")
+W.instance = false
+W.advance(0.6)
+
+-- As a member: my level 2 waits for an officer
+setRank(1, "Initiate")
+check(not A.IsOfficer(ns.meKey), "now I'm not an officer")
+local nApp = select(2, lastAE("approve"))[3]
+local w = A.Raise(2, 0, "need help at Raynewood")
+W.advance(0.6)
+check(w.status == "waiting" and select(2, lastAE("approve"))[3] == nApp, "member's level 2: raised, not approved")
+check(F().mine.title:GetText():find("waiting for an officer", 1, true) and F().mine.sub:GetText():find("1 officer online", 1, true), "waiting panel: officers online, expiry")
+ae("Thalanor-Oakheart", "w1a", "approve", "thalanor oakheart", w.id, 2)
+W.advance(0.6)
+check(A.State(w.id).status == "live" and A.State(w.id).approver == "thalanor oakheart", "an officer approves it")
+check(F().mine.sub:GetText():find("approved by Thalanor", 1, true), "panel: approved by")
+A.End()
+W.advance(0.6)
+-- Unanswered: send it as level 1
+local w2 = A.Raise(3, 0, "help")
+W.advance(301)
+check(A.State(w2.id).status == "unanswered", "unanswered after 5 min")
+check(lastPrint():find("no officer answered", 1, true) and lastPrint():find("addon:Moonwardens:now1:" .. w2.id, 1, true), "chat: send it now as level 1 (a link)")
+check(F().mine:IsShown() and F().mine.b1:GetText() == "Send as level 1", "panel offers level 1")
+ae("Thalanor-Oakheart", "w2a", "approve", "thalanor oakheart", w2.id, 3)
+check(A.State(w2.id).status == "unanswered", "an approval after it expired doesn't count")
+EventRegistry:TriggerEvent("SetItemRef", "addon:Moonwardens:now1:" .. w2.id)
+W.advance(0.6)
+local s6 = A.State(w2.id)
+check(s6.status == "live" and s6.level == 1 and s6.asked == 3, "sent as level 1")
+A.End()
+W.advance(0.6)
+-- Denied
+local w3 = A.Raise(2, 0, "")
+ae("Thalanor-Oakheart", "w3d", "deny", "thalanor oakheart", w3.id)
+W.advance(0.6)
+check(A.State(w3.id).status == "denied" and lastPrint():find("Thalanor Oakheart turned down your call to arms", 1, true), "denied, and told")
+F().mine.b2:GetScript("OnClick")(F().mine.b2)
+check(not F().mine:IsShown(), "dismissed")
+-- now1 only from the raiser; end only from the raiser or an officer
+ae("Caelith-Shade", "c7", "raise", "caelith shade", nil, 2, 0, "")
+setRank(2, "Sentinel")
+ae("Thalanor-Oakheart", "c7n", "now1", "thalanor oakheart", "c7", 1)
+ae("Thalanor-Oakheart", "c7e", "end", "thalanor oakheart", "c7")
+check(not A.Find("c7n") and not A.Find("c7e"), "now1/end from someone else dropped")
+ae("Caelith-Shade", "c7c", "end", "caelith shade", "c7")
+check(A.State("c7").status == "cancelled", "raiser cancels while waiting")
+setRank(1, "Warden-General")
+-- The record: kept, and caught up
+local before = A.Stats()
+check(before >= 30, "everything is in the record: " .. before)
+W.fire("CHAT_MSG_ADDON", "MWG1", "AE|1|old1|raise|1600000000|velanya dawnleaf||1|0|1440|0.5|0.5|x|old", "WHISPER", "Thalanor-Oakheart")
+check(A.Find("old1") and A.State("old1").status == "expired", "a catch-up's old call is kept, not shown")
+-- Previews: on this client only
+local nSent = #W.sent
+local stBefore = A.Stats()
+SlashCmdList.MOONWARDENS("test alert 1")
+W.advance(0.6)
+check(F().card:IsShown() and F().card.tag:GetText():find("Saelira Moonwhisper", 1, true), "preview: a level 1 card")
+F().card.respond:GetScript("OnClick")(F().card.respond)
+SlashCmdList.MOONWARDENS("alert end")
+W.advance(0.6)
+SlashCmdList.MOONWARDENS("test alert 3")
+W.advance(0.6)
+check(F().banner:IsShown() and F().banner.sub:GetText():find("Ilyanthe Dawnstar", 1, true) and F().glow:IsShown(), "preview: level 3 banner, glow")
+SlashCmdList.MOONWARDENS("test alert request")
+W.advance(0.6)
+check(F().officer:IsShown(), "preview: the request card")
+F().officer.approve:GetScript("OnClick")(F().officer.approve)
+W.advance(121)
+check(not F().banner:IsShown() and not F().bar:IsShown() and not F().officer:IsShown(), "previews end by themselves")
+local leaked = false
+for i = nSent + 1, #W.sent do if W.sent[i].m:match("^AE|") then leaked = true end end
+check(not leaked and A.Stats() == stBefore, "previews never sent, not counted in the record")
 check(io.open("Moonwardens/Bindings.xml"):read("*a"):find("Moonwardens.Alert.Respond()", 1, true), "keybinds file")
+check(A.Direction(1, 0) == "east" and A.Direction(0, -1) == "north" and A.Direction(-1, 1) == "southwest", "compass")
 
 ---------------------------------------------------------------------------
 -- Phase 5: leaderboard
@@ -739,17 +918,17 @@ check(Ver.Newer("0.6.0", "0.6.0-test") and not Ver.Newer("0.6.0-test", "0.6.0"),
 check(Ver.Newer("0.10.0", "0.9.9") and Ver.Newer("0.6.1-test", "0.6.0") and not Ver.Newer("0.6.0", "0.6.0"), "version order")
 check(countSent("V") >= 1 and lastSent("V").m == "V|1|" .. ns.VERSION, "my version said after login")
 local before = #W.prints
-recv("V|1|0.8.0", "Thalanor-Oakheart")
-check(#W.prints == before and Ver.Newest() == nil, "one non-officer saying 0.8.0 is not enough")
+recv("V|1|0.9.5", "Thalanor-Oakheart")
+check(#W.prints == before and Ver.Newest() == nil, "one non-officer saying 0.9.5 is not enough")
 recv("V|1|9.9.9-test", "Caelith-Shade"); recv("V|1|9.9.9-test", "Thalanor-Oakheart")
 check(Ver.Newest() == nil, "test builds never prompt an update")
-recv("V|1|0.8.0", "Caelith-Shade")
-check(Ver.Newest() == "0.8.0" and W.prints[#W.prints]:find("0.8.0 is out", 1, true), "two guildies: update reminder")
-recv("V|1|0.8.1", "Thalanor-Oakheart"); recv("V|1|0.8.1", "Caelith-Shade")
-check(#W.prints == before + 1 and Ver.Newest() == "0.8.1", "said once per session; tooltip follows the newest")
+recv("V|1|0.9.5", "Caelith-Shade")
+check(Ver.Newest() == "0.9.5" and W.prints[#W.prints]:find("0.9.5 is out", 1, true), "two guildies: update reminder")
+recv("V|1|0.9.6", "Thalanor-Oakheart"); recv("V|1|0.9.6", "Caelith-Shade")
+check(#W.prints == before + 1 and Ver.Newest() == "0.9.6", "said once per session; tooltip follows the newest")
 local mt = { lines = {}, AddLine = function(self, l) self.lines[#self.lines + 1] = l end }
 ns.UI.MinimapTooltip(mt)
-check(table.concat(mt.lines, "\n"):find("Update available: 0.8.1", 1, true), "minimap tooltip shows the update")
+check(table.concat(mt.lines, "\n"):find("Update available: 0.9.6", 1, true), "minimap tooltip shows the update")
 -- Someone behind me logs in: I answer once (unless someone else does)
 W.advance(301)
 local nV = countSent("V")
@@ -1325,7 +1504,7 @@ do
     local n0, s0 = asked(), asked("sr")
     firstLogin("Warden-General")
     check(asked() == n0 and not ns.db.rankRequested.hr, "an officer's first login: no Vengeance Abides request")
-    firstLogin("Glaivemistress")
+    firstLogin("Council")
     check(asked() == n0, "the guild's top rank: none either")
     firstLogin("Sentinel")
     check(asked() == n0, "a rank below Huntress: none")
@@ -1812,6 +1991,444 @@ do
     ns.Ledger.Hunt = realHunt
 end
 
+-- Patrols: a session, credit, sign-ups, what's taken from whom
+do
+    local P = ns.Patrols
+    local state = {}
+    ns.listen("PATROL_STATE", function(k) state[#state + 1] = k end)
+    local base = math.floor((1700000000 + W.clock) / 1800 + 1) * 1800 + 60   -- (a minute into a half hour)
+    W.advance(base - (1700000000 + W.clock), 5)
+    W.map, W.pos = 1440, { 0.6, 0.5 }
+    local n0 = countSent("PE")
+    local s = P.Start()
+    W.advance(1, 0.5)
+    check(s and lastSent("PE") and lastSent("PE").m:find("|live|", 1, true), "patrol: start sends live")
+    W.advance(1260, 1)                       -- (21 minutes out)
+    local spans = P.Spans(ns.meKey)
+    check(#spans == 2 and spans[1].to - spans[1].from >= 595, "patrol: a stretch sent every 10 minutes (" .. #spans .. ")")
+    check(math.abs(P.Elapsed() - 1260) <= 6, "patrol: elapsed " .. P.Elapsed())
+    check(#P.OutNow() == 1 and P.OutNow()[1].who == ns.meKey, "patrol: I'm out now")
+    W.map = 1439                             -- (left Ashenvale)
+    W.advance(10, 1)
+    check(state[#state] == "pause" and select(2, P.Elapsed()), "patrol: leaving the zone pauses it")
+    local pausedAt = GetServerTime()
+    W.advance(300, 1)
+    check(state[#state] == "ask", "patrol: Still on patrol? after 5 minutes paused")
+    W.advance(620, 1)
+    check(not P.Session() and state[#state] == "end", "patrol: no answer ends it")
+    local last = lastSent("PE"); last = last and last.m
+    check(last and last:find("|end|", 1, true), "patrol: end sent")
+    local e = P.Find(({ strsplit("|", last) })[3])
+    check(e and math.abs(e.to - pausedAt) <= 6, "patrol: it ended when it paused")
+    -- Credit: 21 min = the first half hour (29 min of it out) counts; the next has none.
+    local cnt = P.Counts(base - 3600, base + 7200)[ns.meKey]
+    check(cnt == 1, "patrol: one half hour counts (" .. tostring(cnt) .. ")")
+    -- Heard from a guildie: theirs counts; one claiming someone else's doesn't.
+    local id = "aa1"
+    recv(("PE|1|%s|span|%d|thalanor oakheart|%d|%d|x||"):format(id, base, base, base + 960), "Thalanor-Oakheart")
+    recv(("PE|1|bb2|span|%d|caelith shade|%d|%d|x||"):format(base, base, base + 960), "Thalanor-Oakheart")
+    check(P.Find("aa1") and not P.Find("bb2"), "patrol: a span only from its own patroller")
+    check(P.Counts(base - 3600, base + 7200)["thalanor oakheart"] == 1, "patrol: theirs counts at 16 minutes")
+    recv(("PE|1|cc3|strike|%d|thalanor oakheart|||aa1|no||"):format(base), "Thalanor-Oakheart")
+    check(not P.Find("cc3"), "patrol: a strike from a non-officer is dropped")
+    local st = P.Strike("aa1", "test")
+    check(st and P.StrikeOf("aa1") and not P.Counts(base - 3600, base + 7200)["thalanor oakheart"], "patrol: an officer's strike stops it counting")
+    check(P.Find("aa1"), "patrol: a struck span is still kept")
+    recv(("PE|1|dd4|add|%d|caelith shade|%d|%d|||sanalune silverwind"):format(base, base, base + 1800), "Thalanor-Oakheart")
+    check(not P.Find("dd4"), "patrol: an add sent by a non-officer is dropped, whatever by= says")
+    -- Sign-ups: future only, cancel keeps it on record.
+    local t = GetServerTime()
+    local sg, why = P.SignUp(t + 7200, t + 9000)
+    check(sg and #P.MySigns() == 1, "patrol: signed up ahead " .. tostring(why))
+    check(not P.SignUp(t - 7200, t - 3600), "patrol: not in the past")
+    check(P.Cancel(sg.id) and #P.MySigns() == 0 and P.Find(sg.id), "patrol: cancelled, still on record")
+    -- Catch-up: asked with nothing heard after; answered by whisper.
+    local before = #W.sent
+    recv("PEQ|1|0", "Thalanor-Oakheart")
+    W.advance(5, 0.25)
+    local whispers = 0
+    for i = before + 1, #W.sent do if W.sent[i].m:sub(1, 3) == "PE|" and W.sent[i].ch == "WHISPER" then whispers = whispers + 1 end end
+    check(whispers >= 5, "patrol: catch-up answered (" .. whispers .. ")")
+    W.map, W.pos = nil, nil
+end
+
+-- The Patrols tab, the tracker, "Still on patrol?", reminders
+do
+    local P, PUI = ns.Patrols, ns.PatrolsUI
+    do   -- an RP colour gives all three numbers (12-26: only r came back, and the Patrols page broke)
+        local keep = ns.RP.Color
+        ns.RP.Color = function() return 0.1, 0.2, 0.3 end
+        local r, g, b = PUI.ColorOf("thalanor oakheart")
+        ns.RP.Color = keep
+        check(r == 0.1 and g == 0.2 and b == 0.3, "patrols: an RP colour comes back whole")
+    end
+    local function kindOf(d, b, who)
+        for _, e in ipairs((PUI.DayBlocks(d))[b] or {}) do if e.who == who then return e.kind end end
+    end
+    ns.ToggleWindow(3)
+    check(MoonwardensFrame.current == 3, "patrols: the tab opens (our window, in the mock)")
+    -- (to the start of a half hour, then out)
+    local t0 = GetServerTime()
+    W.advance(P.BlockStart(P.BlockOf(t0) + 1) - t0 + 30, 5)
+    W.map, W.pos = 1440, { 0.6, 0.5 }
+    P.Start()
+    W.advance(2, 0.5)
+    local tf = PUI.Tracker.Frame()
+    check(tf and tf:IsShown(), "patrols: the tracker shows while I'm out")
+    local t = GetServerTime()
+    local d, b = P.DayOf(t), P.BlockOf(t)
+    check(kindOf(d, b, ns.meKey) == "out", "patrols: I'm 'out now' in this half hour")
+    PUI.Refresh(); W.advance(0.5, 0.5)
+    local top = PUI.Page().top
+    check(top.button:GetText() == "End Patrol" and top.line:GetText():find("On patrol", 1, true), "patrols strip: on patrol, timer and End Patrol")
+    check(PUI.Hours(3) == "1.5 h" and PUI.Hours(4) == "2 h" and PUI.Hours(0) == "0 h", "patrols strip: hours as 1.5 h")
+    W.advance(1000, 2)
+    check(kindOf(d, b, ns.meKey) == "out", "patrols: still out (the live row wins over counted)")
+    -- Leave: paused, then the box.
+    W.map = 1439
+    W.advance(320, 2)
+    local ask = PUI.AskFrame()
+    check(ask and ask:IsShown() and ask.kind == "still", "patrols: Still on patrol? shows after 5 minutes away")
+    check(top.line:GetText():find("paused", 1, true), "patrols strip: paused away from Ashenvale")
+    ask.yes:GetScript("OnClick")(ask.yes)
+    check(P.Session() and not P.Session().asked and not ask:IsShown(), "patrols: I'm heading back keeps it")
+    W.advance(320, 2)
+    check(ask:IsShown(), "patrols: asked again after another 5 minutes")
+    local pausedAt = P.Session().paused
+    ask.no:GetScript("OnClick")(ask.no)
+    check(not P.Session(), "patrols: End Patrol ends it")
+    W.advance(2, 0.5)
+    check(not tf:IsShown(), "patrols: the tracker goes when the patrol ends")
+    check(kindOf(d, b, ns.meKey) == "done", "patrols: the half hour I was out counts (solid)")
+    PUI.Refresh(); W.advance(0.5, 0.5)
+    check(top.button:GetText() == "Start Patrol" and top.weekLine:GetText():find("you |cffffd100", 1, true), "patrols strip: Start Patrol again; the week in hours (" .. tostring(top.weekLine:GetText()) .. ")")
+    local last = P.Events()[#P.Events()]
+    check(last.kind == "end" and last.to == pausedAt, "patrols: ended when I left")
+    -- A sign-up ahead: dashed; the chat line 10 minutes before; the box at the start.
+    t = GetServerTime()
+    local nb = P.BlockOf(t) + 2
+    local sg = P.SignUp(P.BlockStart(nb), P.BlockStart(nb + 1))
+    check(sg and kindOf(P.DayOf(sg.from), nb, ns.meKey) == "plan", "patrols: a sign-up shows dashed (plan)")
+    local from = #W.prints
+    W.advance(sg.from - GetServerTime() - 590, 5)
+    check(table.concat(W.prints, "\n", from + 1):find("your patrol starts at", 1, true), "patrols: a chat line 10 minutes before")
+    W.advance(610, 5)
+    check(ask:IsShown() and ask.kind == "remind", "patrols: the reminder box at the start")
+    ask.no:GetScript("OnClick")(ask.no)
+    W.advance(1900, 10)
+    check(kindOf(P.DayOf(sg.from), nb, ns.meKey) == "noshow", "patrols: signed up and never came (faded)")
+    -- An alt on this account doesn't take over the main's patrol.
+    W.map = 1440
+    P.Start()
+    local main = ns.meKey
+    ns.meKey = "someone else"
+    check(P.Session() == nil, "patrols: the session is per character")
+    ns.meKey = main
+    P.End()
+    W.map, W.pos = nil, nil
+    W.advance(1, 0.5)
+end
+
+-- Auto-join: one patrol group
+do
+    local P = ns.Patrols
+    W.map, W.pos = 1440, { 0.6, 0.5 }
+    W.group, W.leader, W.raid = {}, false, false
+    ns.db.patrolAutoJoin = true
+    P.Start()
+    local mySince = P.Session().since
+    W.advance(2, 0.5)
+    check(lastSent("PJ") and lastSent("PJ").m:find("|0$"), "auto-join: start sends PJ (not grouped)")
+    local function live(id, who, sender, since)
+        recv(("PE|1|%s|live|%d|%s|%d||||"):format(id, since, who, since), sender)
+    end
+    -- Thalanor starts after me; nobody's grouped: I'm first out, so I invite.
+    local n = #W.invites
+    live("lv1", "thalanor oakheart", "Thalanor-Oakheart", mySince + 60)
+    recv("PJ|1|lv1|0", "Thalanor-Oakheart")
+    W.advance(4, 0.5)
+    check(#W.invites == n + 1 and W.invites[#W.invites] == "Thalanor-Oakheart", "auto-join: the first one out invites")
+    recv("PJ|1|lv1|0", "Thalanor-Oakheart")
+    W.advance(4, 0.5)
+    check(#W.invites == n + 1, "auto-join: one invite per patrol")
+    -- Caelith's been out longer (and wants in): she leads, not me.
+    live("lv2", "caelith shade", "Caelith-Shade", mySince - 600)
+    recv("PJ|1|lv2|0", "Caelith-Shade")
+    live("lv3", "velanya dawnleaf", "Velanya-Dawnleaf", mySince + 120)
+    recv("PJ|1|lv3|0", "Velanya-Dawnleaf")
+    W.advance(4, 0.5)
+    check(not P.ShouldInvite("velanya dawnleaf"), "auto-join: the earliest out leads, not me")
+    -- In a group: the leader invites; anyone else doesn't.
+    W.group = { "caelith shade" }
+    check(not P.ShouldInvite("velanya dawnleaf"), "auto-join: grouped, not leader: no invite")
+    W.leader = true
+    check(P.ShouldInvite("velanya dawnleaf"), "auto-join: grouped and leading: invite")
+    check(not P.ShouldInvite("caelith shade"), "auto-join: not someone already in the group")
+    -- Accepting: from someone on patrol, while I'm on patrol with the box ticked.
+    local a = W.accepted
+    W.fire("PARTY_INVITE_REQUEST", "Thalanor-Oakheart")
+    check(W.accepted == a + 1, "auto-join: an invite from a patroller is accepted")
+    W.fire("PARTY_INVITE_REQUEST", "Nobody-Here")
+    check(W.accepted == a + 1, "auto-join: not from someone who isn't on patrol")
+    ns.db.patrolAutoJoin = false
+    W.fire("PARTY_INVITE_REQUEST", "Thalanor-Oakheart")
+    check(W.accepted == a + 1 and not P.ShouldInvite("velanya dawnleaf"), "auto-join: box off, nothing automatic")
+    ns.db.patrolAutoJoin = true
+    P.End()
+    W.group, W.leader = {}, false
+    W.map, W.pos = nil, nil
+    W.advance(1, 0.5)
+end
+
+-- Patrol badges count from the record
+do
+    local P, B = ns.Patrols, ns.Badges
+    local mine = P.BadgeCounts(ns.meKey)
+    local total = mine and mine.total or 0
+    check(total >= 2, "patrol badges: my half hours counted (" .. total .. ")")
+    local r = B.Mine()
+    check(r.badges.pt1.value == math.min(total, 5), "patrol badges: lifetime progress is my half hours (" .. tostring(r.badges.pt1.value) .. ")")
+    check(B.Get("pt1").cat == "kalimdor" and B.Get("pw1").cat == "kalimdor", "patrol badges: on Kalimdor Defense")
+    local ok = ns.Ledger.Request("pt1", GetServerTime() - 600)
+    check(not ok, "patrol badges: no more reporting a patrol")
+    -- Thalanor's, heard: on his badges too (a struck one not).
+    local rt = B.Of("thalanor oakheart")
+    local his = P.BadgeCounts("thalanor oakheart")
+    check(rt.badges.pt1.value >= (his and his.total or 0), "patrol badges: a guildie's from the record too")
+end
+
+-- Patrol mode: sightings, hotspots, quests, the world map
+do
+    local PM = ns.PatrolMode
+    local HD = ns.HotspotData
+    W.map, W.subzone, W.instance, W.pos = 1440, "", false, { 0.61, 0.50 }   -- at Raynewood Retreat
+    check(ns.db.patrolMode == false and ns.db.shareSightings == true, "patrol mode off, sharing on by default")
+    W.unitNames = W.unitNames or {}
+    W.unitNames.nameplate7 = "Grukk"; W.players.nameplate7 = { faction = "Horde", class = "WARRIOR", level = 30 }
+    W.unitNames.nameplate8 = "Elwyn"; W.players.nameplate8 = { faction = "Alliance", class = "MAGE", level = 40 }
+    local nS = countSent("S")
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate7")
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate8")
+    local seenT = PM.Debug()
+    check(seenT["grukk"] and seenT["grukk"].cls == "WARRIOR" and seenT["grukk"].level == 30 and not seenT["elwyn"],
+        "sightings: Horde nameplate recorded, Alliance not")
+    W.advance(3)
+    check(countSent("S") == nS + 1 and lastSent("S").m:find("|1440|0.6100|0.5000|Grukk:WARRIOR:30", 1, true),
+        "sightings: sent: " .. tostring(lastSent("S") and lastSent("S").m))
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate7"); W.advance(3)
+    check(countSent("S") == nS + 1, "sightings: same player not sent again within a minute")
+    W.map = 1439
+    W.unitNames.nameplate9 = "Zug"; W.players.nameplate9 = { faction = "Horde", class = "ROGUE", level = 25 }
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate9"); W.advance(3)
+    check(not PM.Debug()["zug"], "sightings: not recorded outside Ashenvale")
+    W.map = 1440
+    recv("S|1|1440|0.2670|0.3670|Mok-Ironhide:SHAMAN:28,Bad", "Thalanor-Oakheart")
+    local mok = PM.Debug()["mok ironhide"]
+    check(mok and mok.by == "thalanor oakheart" and mok.cls == "SHAMAN" and mok.name == "Mok Ironhide", "sightings: a guildie's stored")
+    recv("S|1|1440|0.5|0.5|Sanalune-Silverwind:DRUID:60,Caelith-Shade:ROGUE:33", "Thalanor-Oakheart")
+    check(not PM.Debug()["caelith shade"] and not PM.Debug()["sanalune silverwind"], "sightings: guildies never stored")
+    W.unitNames.nameplate5 = "Mok Ironhide"; W.players.nameplate5 = { faction = "Horde", class = "SHAMAN", level = 28 }
+    nS = countSent("S")
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate5"); W.advance(3)
+    check(countSent("S") == nS, "sightings: just reported by a guildie, not sent again")
+    check(PM.Debug()["mok ironhide"].by == ns.meKey, "sightings: my newer one replaces the guildie's")
+    recv("S|1|1440|0.2670|0.3670|Mok-Ironhide:SHAMAN:28", "Thalanor-Oakheart")   -- (back near Maestra's Post)
+    for i = 1, 20 do
+        local tok = "nameplate" .. (20 + i)
+        W.unitNames[tok] = "Longname" .. i .. " Surnamebloodfist"
+        W.players[tok] = { faction = "Horde", class = "WARLOCK", level = 60 }
+        W.fire("NAME_PLATE_UNIT_ADDED", tok)
+    end
+    nS = countSent("S")
+    W.advance(4)
+    check(countSent("S") >= nS + 2, "sightings: twenty split over several messages")
+    local okLen = true
+    for _, m in ipairs(W.sent) do if m.m and m.m:sub(1, 2) == "S|" and #m.m > 254 then okLen = false end end
+    check(okLen, "sightings: every message under 255 bytes")
+
+    -- A chase: a target held (no new event) still moves the sighting, and
+    -- it's sent again once they're well away
+    W.unitNames.target = "Fenrok Gorehowl"; W.players.target = { faction = "Horde", class = "DRUID", level = 60 }
+    local keepPos = W.pos
+    W.pos = { 0.40, 0.40 }
+    W.fire("PLAYER_TARGET_CHANGED"); W.advance(3)
+    local fen = PM.Debug()["fenrok gorehowl"]
+    check(fen and math.abs(fen.x - 0.40) < 1e-6, "chase: first seen where I was")
+    local nF = countSent("S")
+    W.pos = { 0.40, 0.43 }                 -- (about 100 yd on, target still held)
+    W.advance(16)
+    fen = PM.Debug()["fenrok gorehowl"]
+    check(math.abs(fen.y - 0.43) < 1e-6, "chase: the sighting follows me while I keep him targeted")
+    check(countSent("S") > nF, "chase: sent again once he's well away (not after a minute)")
+    nF = countSent("S")
+    W.advance(12)
+    check(countSent("S") == nF, "chase: not sent again while he stays put")
+    W.unitNames.target, W.players.target = nil, nil
+    PM.Debug()["fenrok gorehowl"] = nil
+    W.pos = keepPos
+
+    -- Grouped: one pin per spot
+    local groups = PM.Groups()
+    table.sort(groups, function(a, b) return #a.list > #b.list end)
+    check(#groups == 2 and #groups[1].list == 21 and #groups[2].list == 1, "sightings: grouped into 2 spots ("
+        .. #groups .. ", " .. (groups[1] and #groups[1].list or 0) .. ")")
+
+    -- Baked data
+    check(#HD.spots == 5 and #HD.quests == 5, "hotspots: 5 areas, 5 quests")
+    local okPoly = true
+    for _, s in ipairs(HD.spots) do
+        if #s.area < 6 or #s.area % 2 ~= 0 then okPoly = false end
+        for _, v in ipairs(s.area) do if v <= 0 or v >= 1 then okPoly = false end end
+    end
+    check(okPoly, "hotspots: polygons are inside the map")
+    local byId = {}
+    for _, s in ipairs(HD.spots) do byId[s.id] = s end
+    check(PM.SpotAt(1440, 0.61, 0.50) == byId.raynewood, "hotspots: Raynewood holds 61,50")
+    check(PM.Inside(byId.zoram.area, 0.119, 0.345), "hotspots: Zoram Strand includes Zoram'gar Outpost")
+    check(PM.Inside(byId.splintertree.area, 0.735, 0.61) and not PM.Inside(byId.outrunners.area, 0.735, 0.61),
+        "hotspots: Splintertree Post is its own area")
+    check(PM.SpotAt(1439, 0.61, 0.50) == nil and PM.SpotAt(1440, 0.45, 0.30) == nil, "hotspots: none off the areas")
+    local lo, hi = PM.Span({ 0.1, 0.1, 0.3, 0.1, 0.3, 0.3, 0.1, 0.3 }, 0.2)
+    check(math.abs(lo - 0.1) < 1e-9 and math.abs(hi - 0.3) < 1e-9, "hotspots: fill span of a square")
+
+    -- The world map: off, then on
+    WorldMapFrame:Hide(); W.shownMap = 1440; WorldMapFrame:Show()
+    W.advance(0.3)
+    local _, PW = PM.Debug()
+    local function shown(list) local n = 0; for _, f in ipairs(list) do if f:IsShown() and f.item then n = n + 1 end end return n end
+    check(shown(PW.marks) == 0 and shown(PW.pins) == 0, "patrol mode off: nothing drawn")
+    local btn
+    for _, f in ipairs(W.frames) do if f._kind == "Button" and f.label and f.icon and f._scripts.OnClick and f.label._text and f.label._text:find("Patrol mode") then btn = f end end
+    check(btn and btn:IsShown() and btn.label._text == "Patrol mode", "patrol mode: button on the Ashenvale map")
+    btn._scripts.OnClick(btn)
+    check(ns.db.patrolMode == true and btn.label._text == "Patrol mode: on", "patrol mode: button turns it on")
+    W.advance(0.3)
+    check(shown(PW.marks) == 5 and shown(PW.quests) == 5 and shown(PW.pins) == 2,
+        "patrol mode on: 5 hotspots, 5 quests, 2 sighting pins: " .. shown(PW.marks) .. "/" .. shown(PW.quests) .. "/" .. shown(PW.pins))
+    local big
+    for _, f in ipairs(PW.pins) do if f.item and #f.item.list == 21 then big = f end end
+    check(big and big.count._text == 21 and (big._alpha or 1) > 0.9, "sighting pin: count shown, fresh is opaque")
+
+    -- Hover a hotspot: tooltip, red marker, area drawn
+    local rmark
+    for _, f in ipairs(PW.marks) do if f.item == byId.raynewood then rmark = f end end
+    GameTooltip:Hide()
+    W.cursor = { rmark._cx, rmark._cy }
+    W.advance(0.1)
+    local tip = table.concat(GameTooltip.lines, "\n")
+    check(GameTooltip:GetOwner() == rmark and tip:find("Raynewood Retreat", 1, true) and tip:find("Keeper Ordanus, Laughing Sister", 1, true)
+        and tip:find("! Ordanus", 1, true) and tip:find("Longname1 Surnamebloodfist", 1, true) and tip:find("+15", 1, true), "hotspot hover: tooltip: " .. tip)
+    check(rmark.tex._tex:find("hotspot_hot", 1, true), "hotspot hover: marker turns red")
+    local area = PW.areas.raynewood
+    check(area and area.frame:IsShown() and #area.lines == #byId.raynewood.area / 2 and area.lines[1]._start,
+        "hotspot hover: area outlined")
+    local strips = 0
+    for _, t in ipairs(area.strips) do if t:IsShown() then strips = strips + 1 end end
+    check(strips >= 35, "hotspot hover: area washed (" .. strips .. " strips)")
+    -- a quest marker
+    local qmark
+    for _, f in ipairs(PW.quests) do if f.item.name == "Vorsha the Lasher" then qmark = f end end
+    W.cursor = { qmark._cx, qmark._cy }
+    W.advance(0.1)
+    tip = table.concat(GameTooltip.lines, "\n")
+    check(tip:find("! Vorsha the Lasher", 1, true) and tip:find("Keep Muglash safe", 1, true), "quest hover: game text: " .. tip)
+    check(not area.frame:IsShown() and not rmark.tex._tex:find("hotspot_hot", 1, true), "quest hover: hotspot area gone")
+    -- a sighting pin
+    local mpin
+    for _, f in ipairs(PW.pins) do if f.item and #f.item.list == 1 then mpin = f end end
+    W.cursor = { mpin._cx, mpin._cy }
+    W.advance(0.1)
+    tip = table.concat(GameTooltip.lines, "\n")
+    check(tip:find("Mok Ironhide", 1, true) and tip:find("Shaman", 1, true), "sighting hover: names: " .. tip)
+    W.cursor = { 0, 0 }
+    W.advance(0.1)
+    check(not GameTooltip:IsShown(), "patrol mode: tooltip goes when the cursor leaves")
+
+    -- Pins: one player = class icon, a group = count, no icon
+    check(mpin.icon:IsShown() and mpin.icon._tc and math.abs(mpin.icon._tc[1] - 0.265) < 0.01 and mpin.count._text == "",
+        "sighting pin: one player shows the class icon")
+    check(not big.icon:IsShown() and big.count._text == 21, "sighting pin: a group shows the count, no icon")
+
+    -- Trails: a guildie follows Drog south; a line through where he was, arrow past the pin
+    local function shownLines() local n = 0; for _, sg in ipairs(PW.lines) do if sg.ln:IsShown() then n = n + 1 end end return n end
+    local function shownArrows() local n, a1 = 0; for _, a in ipairs(PW.arrows) do if a:IsShown() then n = n + 1; a1 = a1 or a end end return n, a1 end
+    check(shownLines() == 0 and shownArrows() == 0, "trails: none while nobody has moved")
+    check(#PM.Debug()["mok ironhide"].trail == 1, "trails: a jump across the zone (two far-apart reports) starts over")
+    for i, y in ipairs({ 0.70, 0.72, 0.74 }) do
+        recv(("S|1|1440|0.7000|%.4f|Drog-Skullcrusher:WARRIOR:30"):format(y), "Thalanor-Oakheart")
+        W.advance(12)
+    end
+    W.advance(0.3)
+    local drog = PM.Debug()["drog skullcrusher"]
+    check(drog and #drog.trail == 3, "trails: a point per move (" .. (drog and #drog.trail or 0) .. ")")
+    local na, a1 = shownArrows()
+    check(shownLines() == 2 and na == 1, "trails: 2 segments and an arrow (" .. shownLines() .. ", " .. na .. ")")
+    check(a1 and a1._rot and math.abs(a1._rot + math.pi / 2) < 0.01, "trails: the arrow points south (" .. tostring(a1 and a1._rot) .. ")")
+    check(PW.lines[1].ln._alpha < PW.lines[2].ln._alpha, "trails: older segments fainter")
+    -- two guildies watching from 30 yd apart don't zigzag it
+    local r = { key = "z", map = 1440 }
+    for i = 1, 6 do PM.AddPoint(r, 1440, 0.5 + (i % 2) * 0.005, 0.5, 1000 + i) end
+    check(#r.trail == 2, "trails: two watchers 30 yd apart give 2 points, not a zigzag (" .. #r.trail .. ")")
+    for i = 1, 12 do PM.AddPoint(r, 1440, 0.1, 0.1 + i * 0.01, 1000 + i) end
+    check(#r.trail == 8, "trails: at most 8 points")
+    PM.AddPoint(r, 1440, 0.9, 0.9, 1000 + 400)
+    check(#r.trail == 1, "trails: points older than 5 min dropped")
+    -- lots of Horde: at most 6 trails
+    for k = 1, 9 do
+        for i = 0, 2 do recv(("S|1|1440|%.4f|%.4f|Runner%d-Gor:ROGUE:30"):format(0.1 + k * 0.07, 0.2 + i * 0.01, k), "Thalanor-Oakheart") end
+    end
+    W.advance(0.3)
+    check(select(1, shownArrows()) == 6, "trails: at most 6 drawn with lots of Horde (" .. shownArrows() .. ")")
+    PM.PlaceWorld(800, 533)
+    check(PW.lines[1].ln._start ~= nil, "trails: re-placed after a zoom")
+
+    -- Another map: no button, nothing drawn
+    W.shownMap = 1439
+    W.advance(0.3)
+    check(not btn:IsShown() and shown(PW.marks) == 0, "patrol mode: only on the Ashenvale map")
+    W.shownMap = 1440
+    W.advance(0.3)
+    -- Sightings fade, then go at 15 min
+    W.advance(600, 30)
+    check(big:IsShown() and big._alpha < 0.6, "sighting pin: fades with age (" .. tostring(big._alpha) .. ")")
+    check(shownLines() == 0 and shownArrows() == 0, "trails: gone after 5 min, pins stay")
+    W.advance(330, 30)
+    check(shown(PW.pins) == 0, "sighting pins: gone after 15 min")
+    check(#PM.Recent() > 0, "sightings: still kept after 15 min")
+    SlashCmdList.MOONWARDENS("patrol mode")
+    check(ns.db.patrolMode == false, "/mw patrol mode toggles it")
+    W.advance(0.3)
+    check(shown(PW.marks) == 0, "patrol mode off again: hotspots gone")
+    WorldMapFrame:Hide()
+    W.map, W.pos = nil, nil
+end
+
+-- The sheet's sign-ups (ScheduleImport.lua)
+do
+    local P = ns.Patrols
+    check(type(ns.SCHEDULE_IMPORT) == "table" and ns.SCHEDULE_IMPORT_AT, "schedule import file loads")
+    local keep = ns.SCHEDULE_IMPORT
+    local t0 = GetServerTime()
+    local h = 3600
+    ns.SCHEDULE_IMPORT = {
+        { "Thalanor Oakheart", t0 + 2 * h, t0 + 4 * h },     -- full name
+        { "caelith", t0 + 5 * h, t0 + 6 * h },               -- first name only
+        { "Velanya Dawnlef", t0 + 7 * h, t0 + 8 * h },       -- one letter off
+        { "Nobody Here", t0 + 2 * h, t0 + 3 * h },           -- not a guildie
+        { "Thalanor Oakheart", t0 - 3 * h, t0 - 2 * h },     -- over: skipped
+    }
+    local n = P.ImportSheet()
+    check(n == 3, "sheet: 3 sign-ups added, got " .. n)
+    local signs = P.Signs(t0, t0 + 9 * h)
+    local by = {}
+    for _, e in ipairs(signs) do by[e.who] = e end
+    check(by["thalanor oakheart"] and by["caelith shade"] and by["velanya dawnleaf"], "sheet: names matched (full, first, near)")
+    check(#P.Unmatched() == 1 and P.Unmatched()[1] == "Nobody Here", "sheet: the unmatched name listed")
+    check(P.ImportSheet() == 0 and #P.Signs(t0, t0 + 9 * h) == #signs, "sheet: a second import adds nothing")
+    check(by["thalanor oakheart"].id:match("^sh%x+$") and #by["thalanor oakheart"].id <= 24, "sheet: a fixed id")
+    ns.SCHEDULE_IMPORT = keep
+end
+
 -- Battlegrounds: the guild window is left to the game (its member details
 -- are secret there); opening our pages says so, each time.
 do
@@ -1840,24 +2457,69 @@ do
     local sentP = countSent("P")
     W.advance(20)
     check(countSent("P") == sentP, "another guild: my position isn't sent")
-    ns.Comm.Send({ "A", ns.Comm.PROTO, "1", 1440, "0.5", "0.5", 0, "help" }, "GUILD")
-    W.advance(1)
-    check(lastSent("A") == nil or lastSent("A").m ~= "A|1|1|1440|0.5|0.5|0|help", "another guild: no alert goes out")
-    recv("A|1|99|1440|0.5200|0.5000|0|help", "Thalanor-Oakheart")
-    check(ns.Alert.Current() == nil, "another guild: an alert isn't taken in")
-    local n0 = #W.prints
-    ns.Alert.Send()
-    check(#W.prints == n0 + 1 and W.prints[#W.prints]:find("only for characters in the Moonwardens", 1, true),
-        "another guild: the alert button says why")
+    local sentS, sentPZ = countSent("S"), countSent("PZ")
+    ns.Comm.Send({ "S", ns.Comm.PROTO, 1440, "0.5", "0.5", "Mok-Ironhide:SHAMAN:28" }, "GUILD")
+    ns.Comm.Send({ "PZ", ns.Comm.PROTO, "Astranaar" }, "GUILD")
+    W.advance(2)
+    check(countSent("S") == sentS and countSent("PZ") == sentPZ, "another guild: no sightings or patrol whereabouts go out")
+    local at = ns.Alert.Now()
+    recv(("AE|1|mwtest1|raise|%d|thalanor oakheart||1|0|1440|0.5|0.5|Astranaar|help"):format(at), "Thalanor-Oakheart")
+    check(ns.Alert.Find("mwtest1") == nil, "another guild: an alert isn't taken in")
+    check(#ns.Alert.Calls() == 0, "another guild: no calls shown, even ones kept from before")
+    local ok, why = ns.Alert.Raise(1, 0, "help")
+    check(ok == nil and why and why:find("only for characters in the Moonwardens", 1, true), "another guild: raising a call says why")
     W.guildName = nil
     W.advance(1.5)
     recv("P|1|1440|0.5000|0.5000|0|0|60", "Thalanor-Oakheart")
     check(P.All()["thalanor oakheart"] ~= nil, "back in the Moonwardens: dots again")
 end
 
+-- Seasonal: the last category, two badges officers grant by hand.
+do
+    local B = ns.Badges
+    local pages = B.Pages()
+    check(pages[#pages].id == "seasonal" and pages[#pages].name == "Seasonal", "Seasonal is the last badge category")
+    check(pages[#pages - 1].id == "wyldhunt" and not B.IsPage("patrols"), "no Patrols category: The Wyld Hunt, then Seasonal")
+    local pids = {}
+    for _, b in ipairs(B.InCategory("kalimdor")) do pids[b.id] = true end
+    check(pids.pw1 and pids.pt1, "Kalimdor Defense lists Sentinel's Watch and Owl's Vigilance")
+    local ids = {}
+    for _, b in ipairs(B.InCategory("seasonal")) do ids[#ids + 1] = b.id end
+    check(#ids == 2 and ids[1] == "thyssmas2026" and ids[2] == "thyssmasspirit", "Seasonal: Merry Thyssmas 2026, then Spirit of Thyssmas")
+    local xm, sp = B.Get("thyssmas2026"), B.Get("thyssmasspirit")
+    check(xm.name == "Merry Thyssmas 2026" and xm.desc == "Hoe, hoe, hoe! Merry Thyssmas!\n ~ Thyssa Claus"
+        and xm.icon[1] == "inv_holiday_christmas_present_02" and xm.kind == "granted", "Merry Thyssmas 2026: granted, its words and icon")
+    check(sp.name == "Spirit of Thyssmas" and sp.desc == "Bringer of Thyssmas cheer!"
+        and sp.icon[1] == "inv_ability_druid_convokethespirits" and sp.kind == "granted", "Spirit of Thyssmas: granted, its words and icon")
+    check(B.Of(ns.meKey).badges.thyssmas2026.times == 0, "Merry Thyssmas 2026: not earned until granted")
+    local ok, why = ns.Ledger.Award(ns.meKey, "thyssmas2026", 0, "test")
+    check(ok ~= nil, "an officer can grant Merry Thyssmas 2026: " .. tostring(why))
+    check(B.Of(ns.meKey).badges.thyssmas2026.times == 1 and B.Of(ns.meKey).badges.thyssmasspirit.times == 0,
+        "an officer grants Merry Thyssmas 2026: earned, Spirit of Thyssmas not")
+end
+
 local errs = {}
-for _, line in ipairs(W.prints) do if line:find("error", 1, true) then errs[#errs + 1] = line end end
+for _, line in ipairs(W.prints) do if line:find("error", 1, true) and not line:find("/mw errors", 1, true) then errs[#errs + 1] = line end end
 check(#errs == 0, "no errors printed by the addon:\n  " .. table.concat(errs, "\n  "))
+do   -- a patrols message takes the legend's line for a few seconds (12-26: they overlapped)
+    local PUI = ns.PatrolsUI
+    local pg = select(1, PUI.Page and PUI.Page())
+    if pg and pg.legend then
+        PUI.Say("Signed up for 1:30 PM - 2:00 PM.")
+        check(not pg.legend:IsShown() and pg.msg:GetText() ~= "", "patrols message: legend hidden while it shows")
+        W.advance(7)
+        check(pg.legend:IsShown() and pg.msg:GetText() == "", "patrols message: legend back after")
+    end
+end
+check(next(ns.errorLog) == nil, "/mw errors: nothing caught")
+do
+    ns.guard(function() error("boom") end, "test err")()
+    ns.guard(function() error("boom2") end, "test err")()
+    local np = #W.prints
+    SlashCmdList.MOONWARDENS("errors")
+    local out = table.concat(W.prints, "\n", np + 1)
+    check(ns.errorLog["test err"].n == 2 and out:find("test err (x2", 1, true) and out:find("boom2", 1, true), "/mw errors lists caught errors: " .. out)
+end
 
 print(("%d passed, %d failed"):format(passes, fails))
 if fails == 0 then print("ALL PASS") else os.exit(1) end

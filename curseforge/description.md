@@ -2,23 +2,21 @@
 
 The guild addon for the **Moonwardens**, a night elf RP-PvP guild on WoW Forever. It only works with other Moonwardens: messages from anyone outside the guild are ignored.
 
-## Guild map
-Guildies running the addon show as class-coloured dots on the world map and minimap, with a tooltip on hover.
+## Patrols
+A Patrols tab on the guild window. Press **Start Patrol** when you head out into Ashenvale and you're on the board until you end it; a half hour counts once you've been out for 15 minutes of it. Sign up ahead for any half hour, see who's out right now, and see the week's patrol time for you and the guild. Optionally join the patrol group automatically.
+
+## Patrol mode
+A toggle on the Ashenvale map: Horde hotspots and quest spots, and Horde players guildies have spotted, with their class and where they were heading.
 
 ## Alerts
-One button (or a keybind) calls nearby guildies for help. They get a banner, a sound and a pointer toward you. If they answer, they're invited to your group automatically, and the party becomes a raid when it fills up.
+Call the guild for help with a keybind, the alert button or the minimap menu. Three levels: **Need a hand** goes out at once; **Call to arms** and **Emergency** go out once an officer approves. Guildies get a card or a banner (and, for an emergency, a red glow), can respond in one click, and are invited to your group.
 
-## Leaderboard
-Horde killed in Ashenvale, Mount Hyjal or at Stonetalon Peak by you or your group, counted each week and shared across the guild. Honour doesn't matter: every kill counts. Resets every Tuesday. Your own kills are also logged with their time and place (**/mw kills**).
+## Guild map
+Guildies running the addon show as class-coloured dots on the world map and minimap.
 
-## Update reminder
-When a newer version is out, you get one line in chat and a note on the minimap button.
-
-## Stats
-A snapshot of the guild: members online, races, classes and levels.
+## Leaderboard and badges
+Horde killed in Northern Kalimdor, counted each week and month and shared across the guild. Kills, captures, patrols and more earn badges; show off your favourites, and look at anyone's from their right-click menu.
 
 ---
 
-Type **/mw** for all commands. If the world map ever misbehaves, **/mw map off** turns the map features off.
-
-Report bugs (and any red error text) to Krylea in the guild Discord.
+Type **/mw** for all commands. Report bugs (and any red error text, **/mw errors**) to Krylea in the guild Discord.
