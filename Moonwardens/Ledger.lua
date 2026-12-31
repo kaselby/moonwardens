@@ -542,9 +542,16 @@ local function decode(f)
     return e
 end
 
+-- Catching up (askCatchUp): what came by whisper since I asked.
+local catch = { got = 0, newest = 0, rounds = 0 }
+
 local function onBL(f, sender, key, channel)
     local e = decode(f)
     if not e then return end
+    if channel == "WHISPER" then
+        catch.got = catch.got + 1
+        if e.at > catch.newest then catch.newest = e.at end
+    end
     if channel == "GUILD" then
         -- Sent by its maker: the maker is the sender, whatever it says.
         e.by = key
@@ -566,16 +573,60 @@ local function onBLQ(f, sender, key)
     if who[1] ~= ns.meKey then return end
     local list = {}
     for _, e in pairs(store()) do if e.at > since then list[#list + 1] = e end end
-    table.sort(list, function(a, b) return a.at > b.at end)
+    -- (oldest first: a full batch, and the asker asks again from its end)
+    table.sort(list, function(a, b) return a.at < b.at end)
     local to = ns.address(sender)
     if not to then return end
-    for i = math.min(#list, CATCHUP_MAX), 1, -1 do ns.Comm.Send(fields(list[i]), "WHISPER", to) end
+    for i = 1, math.min(#list, CATCHUP_MAX) do ns.Comm.Send(fields(list[i]), "WHISPER", to) end
 end
 
 local function newest()
     local t = 0
     for _, e in pairs(store()) do if e.at > t then t = e.at end end
     return t
+end
+
+-- Asked from LOOKBACK before now, or from what I had at login if that's
+-- older; never from the newest now (12-29: one event heard in the 20 s
+-- before asking skipped everything missed). The look back catches what
+-- reached nobody online while I was away, and was passed on later (Kira's
+-- ledger had an award approving a request it never got). Cheap: the
+-- ledger gets about ten events a day.
+local LOOKBACK = 3 * 86400
+local CATCH_WAIT, CATCH_ROUNDS = 150, 8
+local loginNewest
+local function askCatchUp(since)
+    if not IsInGuild() then return end
+    if not since then
+        local t = ns.try(GetServerTime) or time()
+        since = math.max(0, math.min(loginNewest or newest(), t - LOOKBACK) - 60)
+        catch.rounds = 0
+    end
+    catch.got, catch.newest, catch.rounds = 0, 0, catch.rounds + 1
+    ns.Comm.Send({ "BLQ", ns.Comm.PROTO, since }, "GUILD")
+    ns.after(CATCH_WAIT, function()
+        if catch.got >= CATCHUP_MAX and catch.rounds < CATCH_ROUNDS then
+            askCatchUp(math.max(0, catch.newest - 60))
+        end
+    end, "ledger catch-up more")
+end
+Ledger.AskCatchUp = askCatchUp
+
+-- After a login, my own events of the last LOOKBACK go to the guild again.
+-- A catch-up comes from one guildie, picked by name: if they never had an
+-- event (made with nobody else on, or all who had it logged off before
+-- the next came on), no catch-up brings it. Its maker always has it.
+-- Those already holding it drop it by id. A few a login, most days none.
+function Ledger.ResendMine()
+    if not (IsInGuild() and ns.meKey) then return 0 end
+    local cut = (ns.try(GetServerTime) or time()) - LOOKBACK
+    local list = {}
+    for _, e in pairs(store()) do
+        if e.by == ns.meKey and e.at > cut then list[#list + 1] = e end
+    end
+    table.sort(list, function(a, b) return a.at < b.at end)
+    for _, e in ipairs(list) do ns.Comm.Send(fields(e), "GUILD") end
+    return #list
 end
 
 ns.tests.badges = { allowed = function() return Ledger.TestAllowed() end, usage = "on | off | clear", help = "badge test mode: awards stay on this client (officers and testers)", fn = function(rest)
@@ -614,9 +665,9 @@ ns.onLogin(function()
     ns.Comm.handlers.BLQ = onBLQ
     if ns.Badges.FreshStartLocal then ns.Badges.FreshStartLocal() end   -- (before the claims: they start again)
     prune()
-    ns.after(20, function()
-        if IsInGuild() then ns.Comm.Send({ "BLQ", ns.Comm.PROTO, math.max(0, newest() - 60) }, "GUILD") end
-    end, "ledger catch-up")
+    loginNewest = newest()
+    ns.after(20, function() askCatchUp() end, "ledger catch-up")
+    ns.after(40, function() Ledger.ResendMine() end, "ledger resend mine")
     ns.after(25, Ledger.CheckClaims, "badge claims")
     ns.every(60, Ledger.CheckClaims, "badge claims")
 end, "ledger")

@@ -3,7 +3,7 @@
 local W = { clock = 0, timers = {}, sent = {}, events = {}, frames = {}, prints = {} }
 unpack = unpack or table.unpack
 function GetTime() return W.clock end
-function time() return 1700000000 + math.floor(W.clock) end
+function time(tbl) if tbl then return os.time(tbl) end return 1700000000 + math.floor(W.clock) end
 function GetServerTime() return time() end
 date = os.date
 function strsplit(sep, s)
@@ -242,7 +242,7 @@ W.instance = false
 function IsInInstance() if W.instance then return true, W.instanceKind or "party" end return false, "none" end
 W.combat = false
 function UnitAffectingCombat() return W.combat end
-function UnitIsDeadOrGhost() return false end
+function UnitIsDeadOrGhost(u) local p = W.players[u]; return p and p.dead == true or false end
 function UnitIsDead(u) return W.units[u] ~= nil and W.units[u].dead == true end
 -- Enemy and other players for sightings: W.players[token] = { faction, class, level }
 -- (names in W.unitNames).

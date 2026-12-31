@@ -696,6 +696,9 @@ W.advance(0.6)
 SlashCmdList.MOONWARDENS("test alert 3")
 W.advance(0.6)
 check(F().banner:IsShown() and F().banner.sub:GetText():find("Ilyanthe Dawnstar", 1, true) and F().glow:IsShown(), "preview: level 3 banner, glow")
+SlashCmdList.MOONWARDENS("alert end")
+W.advance(0.6)
+check(not F().banner:IsShown() and not F().glow:IsShown(), "an emergency ended inside its 10 s takes the glow with it")
 SlashCmdList.MOONWARDENS("test alert request")
 W.advance(0.6)
 check(F().officer:IsShown(), "preview: the request card")
@@ -2052,6 +2055,143 @@ do
     W.map, W.pos = nil, nil
 end
 
+-- Patrols, 12-29 reports (people "out" long after they ended): an end that
+-- never arrives can't keep a session going on chatter; a newer session
+-- ends an older one; ends go twice; the catch-up fills a whole gap.
+do
+    local P = ns.Patrols
+    local function outKeys()
+        local o = {}
+        for _, s in ipairs(P.OutNow()) do o[s.who] = (o[s.who] or 0) + 1 end
+        return o
+    end
+    local t = GetServerTime()
+    recv(("PE|1|cs1|live|%d|caelith shade|%d||||"):format(t, t), "Caelith-Shade")
+    check(outKeys()["caelith shade"] == 1, "patrol 12-29: a guildie's live puts them out")
+    -- (their end lost; they stay online, sending other things)
+    for _ = 1, 20 do W.advance(60, 5); recv("ZZ|1|chatter", "Caelith-Shade") end
+    check(not outKeys()["caelith shade"], "patrol 12-29: 20 min of other messages, no patrol news: not out")
+    -- (patrol news does keep them out)
+    local t2 = GetServerTime()
+    recv(("PE|1|cs2|live|%d|caelith shade|%d||||"):format(t2, t2), "Caelith-Shade")
+    for _ = 1, 4 do W.advance(300, 5); recv("PZ|1|Astranaar", "Caelith-Shade") end
+    check(outKeys()["caelith shade"] == 1, "patrol 12-29: 20 min of PZ keeps them out, once (the newer session only)")
+    -- (an older session with no end, made out by a newer one)
+    recv(("PE|1|cs0|live|%d|caelith shade|%d||||"):format(t - 3600, t - 3600), "Caelith-Shade")
+    check(outKeys()["caelith shade"] == 1 and P.OutNow()[1].sid == "cs2", "patrol 12-29: the newest session is the one out")
+    recv(("PE|1|cs3|end|%d|caelith shade||%d|cs2||"):format(GetServerTime(), GetServerTime()), "Caelith-Shade")
+    check(not outKeys()["caelith shade"], "patrol 12-29: ended")
+
+    -- My end goes now, and again 45 s later.
+    W.map, W.pos = 1440, { 0.6, 0.5 }
+    local s = P.Start()
+    W.advance(5, 0.5)
+    local n0 = 0
+    local function ends()
+        local n = 0
+        for _, m in ipairs(W.sent) do if m.m:find("|end|", 1, true) and m.m:find(s.sid, 1, true) then n = n + 1 end end
+        return n
+    end
+    P.End()
+    check(ends() == 1, "patrol 12-29: end sent at once (" .. ends() .. ")")
+    W.advance(50, 0.5)
+    check(ends() == 2, "patrol 12-29: end sent again (" .. ends() .. ")")
+    W.map, W.pos = nil, nil
+
+    -- Catch-up: oldest first, a full batch asks again from its end.
+    local before = #W.sent
+    recv("PEQ|1|0", "Thalanor-Oakheart")
+    W.advance(200, 0.25)
+    local ats = {}
+    for i = before + 1, #W.sent do
+        local m = W.sent[i]
+        if m.ch == "WHISPER" and m.m:sub(1, 3) == "PE|" then ats[#ats + 1] = tonumber(({ strsplit("|", m.m) })[5]) end
+    end
+    local sorted = #ats > 1
+    for i = 2, #ats do if ats[i] < ats[i - 1] then sorted = false end end
+    check(sorted, "patrol 12-29: catch-up sent oldest first (" .. #ats .. ")")
+    local function peqs() return countSent("PEQ") end
+    local q0 = peqs()
+    P.AskCatchUp()
+    W.advance(1, 0.25)
+    check(peqs() == q0 + 1, "patrol 12-29: asked")
+    for i = 1, 400 do
+        W.fire("CHAT_MSG_ADDON", "MWG1", ("PE|1|cu%d|span|%d|thalanor oakheart|%d|%d|x||"):format(i, 1000 + i, 1000 + i, 1060 + i), "WHISPER", "Thalanor-Oakheart")
+    end
+    W.advance(160, 1)
+    local last = lastSent("PEQ")
+    check(peqs() == q0 + 2 and last and last.m == "PEQ|1|" .. (1400 - 60), "patrol 12-29: a full batch asks again from its end: " .. tostring(last and last.m))
+    W.advance(160, 1)
+    check(peqs() == q0 + 2, "patrol 12-29: a short batch doesn't ask again")
+    for i = 1, 400 do ns.db.patrols["cu" .. i] = nil end
+end
+
+-- Ledger catch-up (12-29): asked from 3 days back at least (not from the
+-- newest heard), and again while a batch comes full.
+do
+    local B = ns.Badges
+    local function lastBLQ() local m = lastSent("BLQ"); return m and tonumber(({ strsplit("|", m.m) })[3]) end
+    local q0 = countSent("BLQ")
+    ns.Ledger.AskCatchUp()
+    W.advance(1, 0.25)
+    local since = lastBLQ()
+    check(countSent("BLQ") == q0 + 1 and since and since <= GetServerTime() - 3 * 86400 - 60,
+        "ledger 12-29: asked from 3 days back: " .. tostring(since and GetServerTime() - since))
+    local top = B.FRESH_START + 90000
+    for i = 1, 400 do
+        local m = ("BL|1|lq%d|request|%d|%s|thalanor oakheart|sr|1||||x|"):format(i, top - 400 + i, "thalanor oakheart")
+        W.fire("CHAT_MSG_ADDON", "MWG1", m, "WHISPER", "Thalanor-Oakheart")
+    end
+    W.advance(160, 1)
+    check(countSent("BLQ") == q0 + 2 and lastBLQ() == top - 60, "ledger 12-29: a full batch asks again from its end: " .. tostring(lastBLQ()))
+    W.advance(160, 1)
+    check(countSent("BLQ") == q0 + 2, "ledger 12-29: a short batch doesn't ask again")
+    for i = 1, 400 do ns.db.ledger["lq" .. i] = nil end
+    ns.fire("LEDGER")
+end
+
+-- Makers send their own recent events again after a login (12-30): a
+-- catch-up from one guildie can't bring what they never had.
+do
+    local me, t = ns.meKey, GetServerTime()
+    local B = ns.Badges
+    local L = ns.db.ledger
+    local at = math.max(t - 3600, B.FRESH_START + 1)
+    L.rm1 = { id = "rm1", kind = "request", at = at, by = me, who = me, badge = "sr", n = 1, note = "x" }
+    L.rm2 = { id = "rm2", kind = "request", at = at, by = "thalanor oakheart", who = "thalanor oakheart", badge = "sr", n = 1, note = "x" }
+    L.rm3 = { id = "rm3", kind = "request", at = t - 4 * 86400, by = me, who = me, badge = "sr", n = 1, note = "x" }
+    local before = #W.sent
+    ns.Ledger.ResendMine()
+    W.advance(30, 0.25)
+    local got = {}
+    for i = before + 1, #W.sent do
+        local m = W.sent[i]
+        if m.ch == "GUILD" and m.m:sub(1, 3) == "BL|" then got[({ strsplit("|", m.m) })[3]] = true end
+    end
+    check(got.rm1 and not got.rm2 and not got.rm3, "ledger 12-30: my own of the last 3 days sent again, not others', not older")
+    L.rm1, L.rm2, L.rm3 = nil, nil, nil
+
+    local P = ns.Patrols
+    local ps = ns.db.patrols
+    ps.ra1 = { id = "ra1", kind = "sign", at = t - 3600, who = me, from = t + 3600, to = t + 5400 }
+    ps.ra2 = { id = "ra2", kind = "cancel", at = t - 3000, who = me, ref = "ra1" }
+    ps.ra3 = { id = "ra3", kind = "sign", at = t - 3600, who = "thalanor oakheart", from = t + 3600, to = t + 5400 }
+    ps.ra4 = { id = "ra4", kind = "span", at = t - 3600, who = me, from = t - 4000, to = t - 3600, ref = "x" }
+    ps.sh9 = { id = "sh9", kind = "sign", at = t - 3600, who = me, from = t + 3600, to = t + 5400 }
+    ps.ra5 = { id = "ra5", kind = "sign", at = t - 4 * 86400, who = me, from = t + 3600, to = t + 5400 }
+    before = #W.sent
+    P.ResendMine()
+    W.advance(30, 0.25)
+    got = {}
+    for i = before + 1, #W.sent do
+        local m = W.sent[i]
+        if m.ch == "GUILD" and m.m:sub(1, 3) == "PE|" then got[({ strsplit("|", m.m) })[3]] = true end
+    end
+    check(got.ra1 and got.ra2 and not got.ra3 and not got.ra4 and not got.sh9 and not got.ra5,
+        "patrol 12-30: my sign-ups and cancels of the last 3 days sent again; not others', spans, the sheet's, older")
+    for _, k in ipairs({ "ra1", "ra2", "ra3", "ra4", "sh9", "ra5" }) do ps[k] = nil end
+end
+
 -- The Patrols tab, the tracker, "Still on patrol?", reminders
 do
     local P, PUI = ns.Patrols, ns.PatrolsUI
@@ -2100,6 +2240,20 @@ do
     W.advance(2, 0.5)
     check(not tf:IsShown(), "patrols: the tracker goes when the patrol ends")
     check(kindOf(d, b, ns.meKey) == "done", "patrols: the half hour I was out counts (solid)")
+    -- Local time (12-27): the board in my clock; the same half hour, keyed the view's way
+    do
+        ns.db.patrolLocalTime = true
+        PUI.TimeChanged(); W.advance(0.5, 0.5)
+        local voff = PUI.ViewOffset()
+        local u = os.date("!*t", t); u.isdst = os.date("*t", t).isdst
+        local want = t - os.time(u)
+        check(voff == want and voff ~= P.Offset(), "local time: the view's offset is my clock's (" .. tostring(voff) .. " vs realm " .. tostring(P.Offset()) .. ")")
+        check(kindOf(P.DayOf(t, voff), P.BlockOf(t, voff), ns.meKey) == "done", "local time: my half hour still counts, in my day's rows")
+        check(PUI.Page().clock:GetText():find("^your time"), "local time: the clock says your time")
+        PUI.Page().clockButton:GetScript("OnClick")(PUI.Page().clockButton)
+        W.advance(0.5, 0.5)
+        check(ns.db.patrolLocalTime == false and PUI.ViewOffset() == P.Offset() and PUI.Page().clock:GetText():find("^server time"), "local time: clicking the clock goes back to server time")
+    end
     PUI.Refresh(); W.advance(0.5, 0.5)
     check(top.button:GetText() == "Start Patrol" and top.weekLine:GetText():find("you |cffffd100", 1, true), "patrols strip: Start Patrol again; the week in hours (" .. tostring(top.weekLine:GetText()) .. ")")
     local last = P.Events()[#P.Events()]
@@ -2267,6 +2421,30 @@ do
     PM.Debug()["fenrok gorehowl"] = nil
     W.pos = keepPos
 
+    -- Dead (12-26): a target I kill is sent dead, stays where it fell, gets its own skull spot
+    W.unitNames.target = "Brakk Skullsplit"; W.players.target = { faction = "Horde", class = "ROGUE", level = 60 }
+    W.pos = { 0.30, 0.30 }
+    W.fire("PLAYER_TARGET_CHANGED"); W.advance(3)
+    local nD = countSent("S")
+    W.players.target.dead = true
+    W.advance(6)
+    local br = PM.Debug()["brakk skullsplit"]
+    check(br and br.dead and countSent("S") == nD + 1 and lastSent("S").m:find("Brakk-Skullsplit:ROGUE:60:D", 1, true),
+        "dead: my dead target is sent at once, marked D (" .. tostring(lastSent("S") and lastSent("S").m) .. ")")
+    W.pos = { 0.30, 0.34 }; W.advance(6)
+    check(math.abs(PM.Debug()["brakk skullsplit"].y - 0.30) < 1e-6 and countSent("S") == nD + 1, "dead: the corpse stays where it fell")
+    local dg
+    for _, g in ipairs(PM.Groups()) do if g.dead then dg = g end end
+    check(dg and #dg.list == 1 and not dg.trail, "dead: a spot of its own, no trail")
+    W.unitNames.target, W.players.target = nil, nil
+    PM.Debug()["brakk skullsplit"] = nil
+    recv("S|1|1440|0.3000|0.3000|Vrog-Ashmane:TAUREN:55:D", "Thalanor-Oakheart")
+    check(PM.Debug()["vrog ashmane"] and PM.Debug()["vrog ashmane"].dead, "dead: a guildie's D stored dead")
+    recv("S|1|1440|0.3100|0.3000|Vrog-Ashmane:TAUREN:55", "Thalanor-Oakheart")
+    check(not PM.Debug()["vrog ashmane"].dead, "dead: seen alive again, alive")
+    PM.Debug()["vrog ashmane"] = nil
+    W.pos = keepPos
+
     -- Grouped: one pin per spot
     local groups = PM.Groups()
     table.sort(groups, function(a, b) return #a.list > #b.list end)
@@ -2348,6 +2526,14 @@ do
     check(mpin.icon:IsShown() and mpin.icon._tc and math.abs(mpin.icon._tc[1] - 0.265) < 0.01 and mpin.count._text == "",
         "sighting pin: one player shows the class icon")
     check(not big.icon:IsShown() and big.count._text == 21, "sighting pin: a group shows the count, no icon")
+    recv("S|1|1440|0.8000|0.8000|Vrog-Ashmane:TAUREN:55:D", "Thalanor-Oakheart")
+    W.advance(1, 0.25)
+    local dpin
+    for _, f in ipairs(PW.pins) do if f:IsShown() and f.item and f.item.dead then dpin = f end end
+    check(dpin and dpin.icon:IsShown() and dpin.icon._tex and dpin.icon._tex:find("RaidTargetingIcon_8", 1, true), "sighting pin: a dead one shows a skull")
+    PM.Debug()["vrog ashmane"] = nil
+    W.advance(1, 0.25)
+    check(big.icon._tex == nil or not big.icon._tex:find("RaidTargeting", 1, true), "sighting pin: live pins keep the class texture")
 
     -- Trails: a guildie follows Drog south; a line through where he was, arrow past the pin
     local function shownLines() local n = 0; for _, sg in ipairs(PW.lines) do if sg.ln:IsShown() then n = n + 1 end end return n end

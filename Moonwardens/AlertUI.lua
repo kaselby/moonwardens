@@ -614,6 +614,11 @@ local function buildGlow()
     glow:SetAllPoints(UIParent)
     glow:SetFrameStrata("BACKGROUND")
     glow:Hide()
+    -- (fades and hides itself: nothing else has to remember to)
+    glow:SetScript("OnUpdate", function(self)
+        local left = (self.untilT or 0) - ns.now()
+        if left <= 0 then self:Hide() else self:SetAlpha(math.min(1, left / GLOW_TIME)) end
+    end)
     local function edge(p1, p2, w, h, orient, flip)
         local t = glow:CreateTexture(nil, "BACKGROUND")
         t:SetPoint(p1); t:SetPoint(p2)
@@ -651,6 +656,7 @@ local function updateBanner(open, t)
     if not s then
         if banner then banner:Hide() end
         if bar then bar:Hide() end
+        if glow then glow:Hide() end     -- (the call ended inside its 10 s: the glow went with it)
         return
     end
     local v = vw(s.id)
@@ -691,6 +697,7 @@ local function updateBanner(open, t)
     -- The glow: level 3, for its first 10 s.
     if s.level == 3 and v.glowAt and ns.now() - v.glowAt < GLOW_TIME then
         if not glow then buildGlow() end
+        glow.untilT = v.glowAt + GLOW_TIME
         glow:SetAlpha(1 - (ns.now() - v.glowAt) / GLOW_TIME)
         glow:Show()
     elseif glow then
@@ -731,13 +738,16 @@ function AlertUI.Frames() return { raise = raise, officer = officer, mine = mine
 
 ---------------------------------------------------------------------------
 -- The alert button: opens the box (or, with a call open, ends nothing: it
--- says what's open). Our own art: a red megaphone in a red rounded square.
+-- says what's open). The ornate horn icon (INV_Misc_Horn_01) in an action-button frame.
 ---------------------------------------------------------------------------
 local abutton
 local function savePos()
     local p, _, rp, x, y = abutton:GetPoint()
     ns.db.alertButtonPos = { p, rp, x, y }
 end
+
+-- The horn (Kira, 12-26: the ornate one, INV_Misc_Horn_01).
+local function horn() return "Interface\\Icons\\INV_Misc_Horn_01" end
 
 local function buildButton()
     abutton = CreateFrame("Button", "MoonwardensAlertButton", UIParent)
@@ -751,15 +761,19 @@ local function buildButton()
     abutton:RegisterForDrag("LeftButton")
     abutton:RegisterForClicks("LeftButtonUp")
     local icon = abutton:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert")
+    icon:SetTexture(horn())
+    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)       -- (in from the icon's own edge)
     icon:SetAllPoints()
+    local frame = abutton:CreateTexture(nil, "OVERLAY", nil, -1)
+    frame:SetTexture("Interface\\Buttons\\UI-Quickslot2")   -- (the action button's frame)
+    frame:SetSize(42 * 64 / 36, 42 * 64 / 36); frame:SetPoint("CENTER", 0, -1)
     abutton.border = abutton:CreateTexture(nil, "OVERLAY")
     abutton.border:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert_glow")
     abutton.border:SetBlendMode("ADD")
     abutton.border:SetSize(64, 64); abutton.border:SetPoint("CENTER")
     local hl = abutton:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetTexture("Interface\\AddOns\\Moonwardens\\media\\alert")
-    hl:SetAllPoints(); hl:SetBlendMode("ADD"); hl:SetAlpha(0.35)
+    hl:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+    hl:SetAllPoints(); hl:SetBlendMode("ADD")
     abutton:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 1, -1); icon:SetPoint("BOTTOMRIGHT", 1, -1) end)
     abutton:SetScript("OnMouseUp", function() icon:ClearAllPoints(); icon:SetAllPoints() end)
     abutton:SetScript("OnClick", function() ns.guard(AlertUI.OpenRaise, "raise")() end)

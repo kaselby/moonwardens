@@ -188,6 +188,8 @@ UI.SETTINGS = {
     { "Patrols" },
     { "patrolTracker", "Show the patrol tracker by the minimap" },
     { "patrolAutoJoin", "Join the patrol group automatically when I start a patrol" },
+    { "patrolLocalTime", "Show patrol times in my local time (not server time)",
+        function() if ns.PatrolsUI then ns.PatrolsUI.TimeChanged() end end },
     { "patrolMode", "Patrol mode: hotspots, Horde quests and sightings on the Ashenvale map",
         function() if ns.PatrolMode then ns.PatrolMode.Set(ns.db.patrolMode) end end },
     { "shareSightings", "Share the Horde players I see in Ashenvale with the guild" },
